@@ -76,6 +76,7 @@
 | `/clear` | Limpia la consola |
 | `/reload` | Recarga el explorador de proyectos |
 | `/tema` | Alterna entre modo claro y oscuro |
+| `/modelo [proveedor/modelo]` | Cambia proveedor y/o modelo LLM en caliente |
 | `/guardar` | Fuerza el guardado del chat activo |
 | `/compactar` | Compacta manualmente la memoria del chat |
 | `/limpiar_chat` | Limpia el historial visible del chat |

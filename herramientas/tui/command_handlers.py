@@ -297,6 +297,26 @@ class TUICommandHandlers:
         modo = "oscuro" if self.app.dark else "claro"
         self.app.notify(f"Tema cambiado a {modo}", title="Tema", timeout=3)
 
+    def _cmd_modelo(self, args: list[str]) -> None:
+        """Cambia de proveedor y/o modelo LLM en caliente."""
+        if not args:
+            cliente = self.app.llm_client
+            proveedor = getattr(cliente, "proveedor", "ninguno") if cliente else "ninguno"
+            modelo = getattr(cliente, "model", "ninguno") if cliente else "ninguno"
+            self.app._log(f"Proveedor LLM: {proveedor} | Modelo: {modelo}")
+            return
+        if len(args) == 1:
+            arg = args[0]
+            if "/" in arg:
+                proveedor, modelo = arg.split("/", 1)
+            else:
+                proveedor = None
+                modelo = arg
+        else:
+            proveedor = args[0]
+            modelo = " ".join(args[1:])
+        self.app.cambiar_llm_config(proveedor or None, modelo or None)
+
     def _cmd_info(self, args: list[str]) -> None:
         """Muestra versión, entorno y estado actual."""
         del args  # No se usan.

@@ -383,7 +383,7 @@ class KimiClient(_OpenAICompatibleClient):
         self,
         api_key: str | None = None,
         base_url: str | None = None,
-        model: str = "kimi-k2.5",
+        model: str | None = "kimi-k2.5",
         temperature: float = 0.72,
         max_tokens: int = 8192,
         timeout: float = 300.0,
@@ -396,7 +396,7 @@ class KimiClient(_OpenAICompatibleClient):
             raise ValueError("Falta KIMI_API_KEY en el entorno.")
 
         base_url_resuelto = _resolver_base_url_kimi(api_key, base_url)
-        modelo_resuelto = model or os.getenv("LLM_MODEL", "kimi-k2.5")
+        modelo_resuelto: str = model or os.getenv("LLM_MODEL") or "kimi-k2.5"
 
         # Los modelos razonadores de Kimi (kimi-k2.x) exigen temperature=1.
         temp_final = float(os.getenv("LLM_TEMPERATURE", temperature))
@@ -425,7 +425,7 @@ class OpenAIClient(_OpenAICompatibleClient):
         self,
         api_key: str | None = None,
         base_url: str | None = None,
-        model: str = "gpt-4o",
+        model: str | None = "gpt-4o",
         temperature: float = 0.72,
         max_tokens: int = 8192,
         timeout: float = 300.0,
@@ -437,10 +437,11 @@ class OpenAIClient(_OpenAICompatibleClient):
         if not api_key:
             raise ValueError("Falta OPENAI_API_KEY en el entorno.")
 
+        modelo_resuelto: str = model or os.getenv("LLM_MODEL") or "gpt-4o"
         super().__init__(
             api_key=api_key,
             base_url=base_url or os.getenv("OPENAI_BASE_URL"),
-            model=model or os.getenv("LLM_MODEL", "gpt-4o"),
+            model=modelo_resuelto,
             temperature=float(os.getenv("LLM_TEMPERATURE", temperature)),
             max_tokens=int(os.getenv("LLM_MAX_TOKENS", max_tokens)),
             timeout=float(os.getenv("LLM_TIMEOUT_SECONDS", timeout)),
@@ -459,7 +460,7 @@ class OpenRouterClient(_OpenAICompatibleClient):
         self,
         api_key: str | None = None,
         base_url: str = "https://openrouter.ai/api/v1",
-        model: str = "anthropic/claude-3.5-sonnet",
+        model: str | None = "anthropic/claude-3.5-sonnet",
         temperature: float = 0.72,
         max_tokens: int = 8192,
         timeout: float = 300.0,
@@ -476,10 +477,11 @@ class OpenRouterClient(_OpenAICompatibleClient):
             "X-Title": os.getenv("OPENROUTER_X_TITLE", "MORGENSTERN"),
         }
 
+        modelo_resuelto: str = model or os.getenv("LLM_MODEL") or "anthropic/claude-3.5-sonnet"
         super().__init__(
             api_key=api_key,
             base_url=base_url or os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
-            model=model or os.getenv("LLM_MODEL", "anthropic/claude-3.5-sonnet"),
+            model=modelo_resuelto,
             temperature=float(os.getenv("LLM_TEMPERATURE", temperature)),
             max_tokens=int(os.getenv("LLM_MAX_TOKENS", max_tokens)),
             timeout=float(os.getenv("LLM_TIMEOUT_SECONDS", timeout)),
@@ -499,7 +501,7 @@ class DeepSeekClient(_OpenAICompatibleClient):
         self,
         api_key: str | None = None,
         base_url: str = "https://api.deepseek.com",
-        model: str = "deepseek-chat",
+        model: str | None = "deepseek-chat",
         temperature: float = 0.72,
         max_tokens: int = 8192,
         timeout: float = 300.0,
@@ -511,10 +513,11 @@ class DeepSeekClient(_OpenAICompatibleClient):
         if not api_key:
             raise ValueError("Falta DEEPSEEK_API_KEY en el entorno.")
 
+        modelo_resuelto: str = model or os.getenv("LLM_MODEL") or "deepseek-chat"
         super().__init__(
             api_key=api_key,
             base_url=base_url or os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
-            model=model or os.getenv("LLM_MODEL", "deepseek-chat"),
+            model=modelo_resuelto,
             temperature=float(os.getenv("LLM_TEMPERATURE", temperature)),
             max_tokens=int(os.getenv("LLM_MAX_TOKENS", max_tokens)),
             timeout=float(os.getenv("LLM_TIMEOUT_SECONDS", timeout)),
@@ -533,7 +536,7 @@ class GrokClient(_OpenAICompatibleClient):
         self,
         api_key: str | None = None,
         base_url: str = "https://api.x.ai/v1",
-        model: str = "grok-2-1212",
+        model: str | None = "grok-2-1212",
         temperature: float = 0.72,
         max_tokens: int = 8192,
         timeout: float = 300.0,
@@ -545,10 +548,11 @@ class GrokClient(_OpenAICompatibleClient):
         if not api_key:
             raise ValueError("Falta GROK_API_KEY o XAI_API_KEY en el entorno.")
 
+        modelo_resuelto: str = model or os.getenv("LLM_MODEL") or "grok-2-1212"
         super().__init__(
             api_key=api_key,
             base_url=base_url or os.getenv("GROK_BASE_URL", "https://api.x.ai/v1"),
-            model=model or os.getenv("LLM_MODEL", "grok-2-1212"),
+            model=modelo_resuelto,
             temperature=float(os.getenv("LLM_TEMPERATURE", temperature)),
             max_tokens=int(os.getenv("LLM_MAX_TOKENS", max_tokens)),
             timeout=float(os.getenv("LLM_TIMEOUT_SECONDS", timeout)),
@@ -570,7 +574,7 @@ class AnthropicClient(LLMClient):
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "claude-3-5-sonnet-20241022",
+        model: str | None = "claude-3-5-sonnet-20241022",
         temperature: float = 0.72,
         max_tokens: int = 8192,
         timeout: float = 300.0,
@@ -581,7 +585,7 @@ class AnthropicClient(LLMClient):
         from anthropic import APIConnectionError, APIError, RateLimitError
 
         self.proveedor = "anthropic"
-        self.model = model or os.getenv("LLM_MODEL", "claude-3-5-sonnet-20241022")
+        self.model: str = model or os.getenv("LLM_MODEL") or "claude-3-5-sonnet-20241022"
         self.temperature = float(os.getenv("LLM_TEMPERATURE", temperature))
         self.max_tokens = int(os.getenv("LLM_MAX_TOKENS", max_tokens))
         self.timeout = float(os.getenv("LLM_TIMEOUT_SECONDS", timeout))
@@ -730,7 +734,7 @@ class GeminiClient(LLMClient):
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "gemini-1.5-flash",
+        model: str | None = "gemini-1.5-flash",
         temperature: float = 0.72,
         max_tokens: int = 8192,
         timeout: float = 300.0,
@@ -740,7 +744,7 @@ class GeminiClient(LLMClient):
         import google.generativeai as genai
 
         self.proveedor = "gemini"
-        self.model = model or os.getenv("LLM_MODEL", "gemini-1.5-flash")
+        self.model: str = model or os.getenv("LLM_MODEL") or "gemini-1.5-flash"
         self.temperature = float(os.getenv("LLM_TEMPERATURE", temperature))
         self.max_tokens = int(os.getenv("LLM_MAX_TOKENS", max_tokens))
         self.timeout = timeout
@@ -1135,29 +1139,29 @@ class CompositeLLMClient(LLMClient):
         return False
 
 
-def crear_cliente_llm(proveedor: str | None = None) -> LLMClient:
+def crear_cliente_llm(proveedor: str | None = None, modelo: str | None = None) -> LLMClient:
     proveedor = (proveedor or os.getenv("LLM_PROVIDER") or "kimi").lower()
     fallback = (os.getenv("LLM_FALLBACK_PROVIDER") or "").lower()
 
     def _build(nombre: str) -> LLMClient:
         if nombre == "kimi":
-            return KimiClient()
+            return KimiClient(model=modelo)
         if nombre == "openai":
-            return OpenAIClient()
+            return OpenAIClient(model=modelo)
         if nombre == "openrouter":
-            return OpenRouterClient()
+            return OpenRouterClient(model=modelo)
         if nombre == "deepseek":
-            return DeepSeekClient()
+            return DeepSeekClient(model=modelo)
         if nombre == "grok":
-            return GrokClient()
+            return GrokClient(model=modelo)
         if nombre == "anthropic":
-            return AnthropicClient()
+            return AnthropicClient(model=modelo)
         if nombre == "gemini":
-            return GeminiClient()
+            return GeminiClient(model=modelo)
         if nombre == "ollama":
-            return OllamaClient()
+            return OllamaClient(model=modelo)
         if nombre == "vllm":
-            return VllmClient()
+            return VllmClient(model=modelo)
         if nombre == "mock":
             return MockLLMClient()
         raise ValueError(f"Proveedor de LLM no soportado: {nombre}")

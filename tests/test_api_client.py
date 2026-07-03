@@ -512,6 +512,13 @@ async def test_gemini_client_traduce_function_call_de_respuesta(monkeypatch):
     ]
 
 
+def test_crear_cliente_llm_pasa_modelo(monkeypatch):
+    monkeypatch.setenv("KIMI_API_KEY", "sk-kimi-test")
+    cliente = crear_cliente_llm("kimi", "kimi-k2.6")
+    assert isinstance(cliente, KimiClient)
+    assert cliente.model == "kimi-k2.6"
+
+
 def test_crear_cliente_llm_reconoce_anthropic_y_gemini(monkeypatch):
     fake_anthropic = _make_fake_anthropic_module()
     fake_gemini = _make_fake_gemini_module()

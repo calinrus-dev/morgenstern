@@ -123,6 +123,7 @@ class MorgensternTUI(App[None]):
         self.chat_session: str = "default"
         self.llm_client: LLMClient | None = None
         self._llm_provider = llm_provider
+        self._llm_model: str | None = None
         self._progress_task: asyncio.Task[None] | None = None
         self._mostrar_onboarding = mostrar_onboarding
         self._mostrar_splash = mostrar_splash
@@ -225,7 +226,9 @@ class MorgensternTUI(App[None]):
             "system", "Agente literario listo. Selecciona un proyecto y hazme una pregunta."
         )
         try:
-            self.llm_client = crear_cliente_llm(self._llm_provider or os.getenv("LLM_PROVIDER"))
+            self.llm_client = crear_cliente_llm(
+                self._llm_provider or os.getenv("LLM_PROVIDER"), self._llm_model
+            )
             self._context_shield = ContextShield(
                 modelo=getattr(self.llm_client, "model", None),
                 llm_client=self.llm_client,
@@ -240,6 +243,33 @@ class MorgensternTUI(App[None]):
             self._context_shield = ContextShield()
         if self._mostrar_onboarding and not _listar_proyectos():
             self.push_screen(OnboardingScreen())
+
+    def cambiar_llm_config(self, proveedor: str | None, modelo: str | None) -> None:
+        """Cambia proveedor y/o modelo del cliente LLM en caliente."""
+        self._llm_provider = proveedor
+        self._llm_model = modelo
+        try:
+            self.llm_client = crear_cliente_llm(
+                self._llm_provider or os.getenv("LLM_PROVIDER"), self._llm_model
+            )
+            self._context_shield = ContextShield(
+                modelo=getattr(self.llm_client, "model", None),
+                llm_client=self.llm_client,
+            )
+            proveedor_actual = getattr(self.llm_client, "proveedor", "desconocido")
+            modelo_actual = getattr(self.llm_client, "model", "desconocido")
+            self.notify(
+                f"LLM cambiado: {proveedor_actual}/{modelo_actual}",
+                title="Modelo",
+                timeout=4,
+            )
+        except Exception as exc:
+            self.notify(
+                f"No se pudo cambiar el modelo: {exc}",
+                title="Modelo",
+                severity="error",
+                timeout=6,
+            )
 
     def _asegurar_checkpoint_inicial(self, proyecto: str) -> None:
         """Inicializa el repo Git del proyecto y crea un checkpoint inicial."""
