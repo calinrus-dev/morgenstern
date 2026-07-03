@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 import tempfile
+from pathlib import Path
 from typing import Any
 
 from herramientas import paths as paths_mod
@@ -148,7 +148,7 @@ class ToolRegistry:
             {
                 "nombre": "compile_verify",
                 "descripcion": (
-                    "Compila la obra o un capítulo para verificar que no haya errores de empaquetado EPUB."
+                    "Verifica que la compilación EPUB no tenga errores de empaquetado."
                 ),
                 "parametros": {
                     "arco": {
@@ -278,13 +278,19 @@ class ToolRegistry:
                 "function": {
                     "name": "compile_verify",
                     "description": (
-                        "Compila la obra o un capítulo para verificar que no haya errores de empaquetado EPUB."
+                        "Verifica que la compilación EPUB no tenga errores de empaquetado."
                     ),
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "arco": {"type": "string", "description": "Filtro por slug del arco."},
-                            "capitulo": {"type": "string", "description": "Filtro por slug del capítulo."},
+                            "arco": {
+                                "type": "string",
+                                "description": "Filtro por slug del arco.",
+                            },
+                            "capitulo": {
+                                "type": "string",
+                                "description": "Filtro por slug del capítulo.",
+                            },
                         },
                         "required": [],
                     },
@@ -387,13 +393,19 @@ class ToolRegistry:
             {
                 "name": "compile_verify",
                 "description": (
-                    "Compila la obra o un capítulo para verificar que no haya errores de empaquetado EPUB."
+                    "Verifica que la compilación EPUB no tenga errores de empaquetado."
                 ),
                 "input_schema": {
                     "type": "object",
                     "properties": {
-                        "arco": {"type": "string", "description": "Filtro por slug del arco."},
-                        "capitulo": {"type": "string", "description": "Filtro por slug del capítulo."},
+                        "arco": {
+                            "type": "string",
+                            "description": "Filtro por slug del arco.",
+                        },
+                        "capitulo": {
+                            "type": "string",
+                            "description": "Filtro por slug del capítulo.",
+                        },
                     },
                 },
             },

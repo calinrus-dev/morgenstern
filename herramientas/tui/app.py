@@ -22,7 +22,7 @@ import shlex
 import time
 from collections.abc import Coroutine
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from dotenv import load_dotenv
 from textual.app import App, ComposeResult
@@ -653,16 +653,19 @@ class MorgensternTUI(App[None]):
             if texto:
                 self._procesar_comando(texto)
         elif event.input.id == "chat-input":
-            real_val = getattr(event.input, "real_value", event.value)
+            from herramientas.tui.widgets.chat_panel import ChatInput
+
+            chat_input = cast(ChatInput, event.input)
+            real_val = getattr(chat_input, "real_value", event.value)
             texto = real_val.strip()
-            if hasattr(event.input, "pasted_text"):
-                setattr(event.input, "pasted_text", None)
-                setattr(event.input, "placeholder_text", None)
-            if hasattr(event.input, "attached_file_path"):
-                setattr(event.input, "attached_file_path", None)
-                setattr(event.input, "attached_file_content", None)
-                setattr(event.input, "attached_placeholder", None)
-            event.input.value = ""
+            if hasattr(chat_input, "pasted_text"):
+                chat_input.pasted_text = None
+                chat_input.placeholder_text = None
+            if hasattr(chat_input, "attached_file_path"):
+                chat_input.attached_file_path = None
+                chat_input.attached_file_content = None
+                chat_input.attached_placeholder = None
+            chat_input.value = ""
             if texto:
                 asyncio.create_task(self._enviar_chat(texto))
 
@@ -769,12 +772,16 @@ class MorgensternTUI(App[None]):
 
     def _cmd_prueba(self) -> None:
         async def run_prueba() -> None:
-            self._log("[bold yellow]Iniciando prueba de integración y diagnóstico de Kimi...[/bold yellow]")
+            self._log("[bold yellow]Iniciando demo de integración con Kimi...[/bold yellow]")
             from herramientas.services.demo_tester import ejecutar_demo_completo
             exito, mensaje = await ejecutar_demo_completo(on_log_fn=self._log)
             if exito:
                 self._log(f"[bold green]Prueba superada con éxito: {mensaje}[/bold green]")
-                self.notify("Prueba de Kimi completada con éxito", title="Prueba", severity="information")
+                self.notify(
+                    "Prueba de Kimi completada con éxito",
+                    title="Prueba",
+                    severity="information",
+                )
             else:
                 self._log(f"[bold red]Fallo en la prueba: {mensaje}[/bold red]")
                 self.notify(f"Prueba fallida: {mensaje}", title="Prueba", severity="error")

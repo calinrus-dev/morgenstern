@@ -18,14 +18,14 @@ class ChatInput(Input):
         super().__init__(*args, **kwargs)
         self.pasted_text: str | None = None
         self.placeholder_text: str | None = None
-        
+
         # Propiedades de archivos adjuntos
         self.attached_file_path: str | None = None
         self.attached_file_content: str | None = None
         self.attached_placeholder: str | None = None
 
     async def adjuntar_archivo(self) -> None:
-        """Abre un diálogo de selección de archivos en un hilo secundario para no congelar la TUI."""
+        """Abre diálogo nativo de archivo en un hilo para no bloquear la TUI."""
         def selector_nativo() -> str | None:
             try:
                 import tkinter as tk
@@ -37,8 +37,11 @@ class ChatInput(Input):
                     parent=root,
                     title="Seleccionar archivo para adjuntar",
                     filetypes=[
-                        ("Archivos de texto", "*.txt;*.md;*.json;*.py;*.csv;*.xml;*.yaml;*.yml;*.txt"),
-                        ("Todos los archivos", "*.*")
+                        (
+                            "Archivos de texto",
+                            "*.txt;*.md;*.json;*.py;*.csv;*.xml;*.yaml;*.yml;*.txt",
+                        ),
+                        ("Todos los archivos", "*.*"),
                     ]
                 )
                 root.destroy()
@@ -50,7 +53,11 @@ class ChatInput(Input):
         path_seleccionado = await asyncio.to_thread(selector_nativo)
 
         if not path_seleccionado:
-            self.app.notify("Selección de archivo cancelada o no disponible.", title="Adjuntar", severity="warning")
+            self.app.notify(
+                "Selección de archivo cancelada o no disponible.",
+                title="Adjuntar",
+                severity="warning",
+            )
             return
 
         try:
@@ -77,12 +84,12 @@ class ChatInput(Input):
         else:
             super()._on_paste(event)
 
-    def _on_key(self, event: Key) -> None:
+    async def _on_key(self, event: Key) -> None:
         # Caso 1: Marcador de pegado de texto activo
         if self.pasted_text and self.value == self.placeholder_text:
             if event.key in ("enter", "submit"):
                 return
-            
+
             # Borrado
             if event.key in ("backspace", "delete"):
                 event.stop()

@@ -126,6 +126,8 @@ class RespuestaLLM:
 
 
 class LLMClient(ABC):
+    proveedor: str
+
     def __init__(self) -> None:
         from herramientas.services.budget_guard import BudgetGuard
 

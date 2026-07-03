@@ -189,7 +189,7 @@ def test_dashboard_agrega_coste_exacto(tmp_proyecto):
 def test_crear_cliente_llm_grok(monkeypatch):
     """crear_cliente_llm('grok') debe instanciar GrokClient con sus valores por defecto."""
     monkeypatch.setenv("GROK_API_KEY", "xai-test-key")
-    from herramientas.api_client import crear_cliente_llm, GrokClient
+    from herramientas.api_client import GrokClient, crear_cliente_llm
     client = crear_cliente_llm("grok")
     assert isinstance(client, GrokClient)
     assert client.api_key == "xai-test-key"

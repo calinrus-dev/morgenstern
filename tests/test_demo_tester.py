@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -48,8 +47,8 @@ async def test_ejecutar_demo_completo_mock() -> None:
 
     assert exito is True
     assert "Integración" in mensaje or "integración" in mensaje or "Integracion" in mensaje
-    assert any("FASE 1" in l for l in logs)
-    assert any("FASE 2" in l for l in logs)
-    assert any("FASE 3" in l for l in logs)
-    assert any("FASE 4" in l for l in logs)
-    assert any("FASE 5" in l for l in logs)
+    assert any("FASE 1" in linea for linea in logs)
+    assert any("FASE 2" in linea for linea in logs)
+    assert any("FASE 3" in linea for linea in logs)
+    assert any("FASE 4" in linea for linea in logs)
+    assert any("FASE 5" in linea for linea in logs)

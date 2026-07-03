@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from textual import on
@@ -86,18 +85,17 @@ class SessionSelectScreen(ModalScreen[str | None]):
         self.sesiones: list[str] = []
 
     def compose(self) -> ComposeResult:
-        with Grid(id="session-grid"):
-            with Vertical(id="session-container"):
-                yield Label("💬 Gestión de Sesiones de Chat", id="session-title")
-                yield Label(
-                    "Subir/Bajar. [Enter] Cargar. [N] Nueva sesión. [D] Borrar. [Esc] Salir.",
-                    id="session-help",
-                )
-                yield OptionList(id="session-list")
-                with Horizontal(id="new-session-bar", classes="hidden"):
-                    yield Input(placeholder="Nombre de la nueva sesión...", id="new-session-input")
-                    yield Button("Crear", id="btn-crear-session", variant="success")
-                    yield Button("Cancelar", id="btn-cancelar-session", variant="error")
+        with Grid(id="session-grid"), Vertical(id="session-container"):
+            yield Label("💬 Gestión de Sesiones de Chat", id="session-title")
+            yield Label(
+                "Subir/Bajar. [Enter] Cargar. [N] Nueva sesión. [D] Borrar. [Esc] Salir.",
+                id="session-help",
+            )
+            yield OptionList(id="session-list")
+            with Horizontal(id="new-session-bar", classes="hidden"):
+                yield Input(placeholder="Nombre de la nueva sesión...", id="new-session-input")
+                yield Button("Crear", id="btn-crear-session", variant="success")
+                yield Button("Cancelar", id="btn-cancelar-session", variant="error")
 
     def on_mount(self) -> None:
         self.cargar_sesiones()
@@ -154,7 +152,11 @@ class SessionSelectScreen(ModalScreen[str | None]):
             return
         nombre = opt.id
         if nombre == "default":
-            self.tui_app.notify("No se puede borrar la sesión default.", title="Sesiones", severity="warning")
+            self.tui_app.notify(
+                "No se puede borrar la sesión default.",
+                title="Sesiones",
+                severity="warning",
+            )
             return
 
         self.tui_app._chat_borrar([nombre])
@@ -167,7 +169,11 @@ class SessionSelectScreen(ModalScreen[str | None]):
         inp = self.query_one("#new-session-input", Input)
         nombre = inp.value.strip()
         if not nombre:
-            self.tui_app.notify("Escribe un nombre de sesión válido.", title="Sesiones", severity="warning")
+            self.tui_app.notify(
+                "Escribe un nombre de sesión válido.",
+                title="Sesiones",
+                severity="warning",
+            )
             return
 
         self.tui_app._chat_nuevo([nombre])

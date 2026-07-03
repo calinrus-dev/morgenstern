@@ -49,7 +49,8 @@ def test_chat_input_paste_largo_o_multilinea() -> None:
     assert input_widget.real_value == text_largo
 
 
-def test_chat_input_borrado_atomico_con_tecla() -> None:
+@pytest.mark.asyncio
+async def test_chat_input_borrado_atomico_con_tecla() -> None:
     """Verifica que al presionar retroceso, el placeholder se elimine de golpe."""
     input_widget = ChatInput()
 
@@ -60,7 +61,7 @@ def test_chat_input_borrado_atomico_con_tecla() -> None:
 
     # Presionar retroceso (backspace)
     event_key = Key(key="backspace", character=None)
-    input_widget._on_key(event_key)
+    await input_widget._on_key(event_key)
 
     # Debe limpiarse por completo en un solo paso
     assert input_widget.value == ""
@@ -68,8 +69,9 @@ def test_chat_input_borrado_atomico_con_tecla() -> None:
     assert input_widget.real_value == ""
 
 
-def test_chat_input_sobreescritura_con_caracter() -> None:
-    """Verifica que al escribir un carácter, el placeholder se elimine y se escriba el nuevo carácter."""
+@pytest.mark.asyncio
+async def test_chat_input_sobreescritura_con_caracter() -> None:
+    """Al escribir un carácter, el placeholder se elimina y se escribe el nuevo carácter."""
     input_widget = ChatInput()
 
     # Pegar texto largo
@@ -78,7 +80,7 @@ def test_chat_input_sobreescritura_con_caracter() -> None:
 
     # Presionar tecla 'a'
     event_key = Key(key="a", character="a")
-    input_widget._on_key(event_key)
+    await input_widget._on_key(event_key)
 
     # Debe limpiar el placeholder y contener únicamente 'a'
     assert input_widget.value == "a"
@@ -86,7 +88,8 @@ def test_chat_input_sobreescritura_con_caracter() -> None:
     assert input_widget.real_value == "a"
 
 
-def test_chat_input_enter_no_borra() -> None:
+@pytest.mark.asyncio
+async def test_chat_input_enter_no_borra() -> None:
     """Verifica que al presionar Enter, el placeholder no se borre para permitir el submit."""
     input_widget = ChatInput()
 
@@ -96,14 +99,15 @@ def test_chat_input_enter_no_borra() -> None:
 
     # Presionar Enter
     event_key = Key(key="enter", character=None)
-    input_widget._on_key(event_key)
+    await input_widget._on_key(event_key)
 
     # Debe mantener el placeholder intacto
     assert input_widget.value == "[Texto pegado (2 líneas)]"
     assert input_widget.real_value == "Línea 1\nLínea 2"
 
 
-def test_chat_input_navegacion_no_borra() -> None:
+@pytest.mark.asyncio
+async def test_chat_input_navegacion_no_borra() -> None:
     """Verifica que teclas de navegación (como flechas) no limpien el placeholder."""
     input_widget = ChatInput()
 
@@ -113,7 +117,7 @@ def test_chat_input_navegacion_no_borra() -> None:
 
     # Presionar Flecha Izquierda (no es imprimible ni borrado)
     event_key = Key(key="left", character=None)
-    input_widget._on_key(event_key)
+    await input_widget._on_key(event_key)
 
     # Debe mantener el placeholder intacto
     assert input_widget.value == "[Texto pegado (2 líneas)]"
@@ -123,12 +127,12 @@ def test_chat_input_navegacion_no_borra() -> None:
 def test_chat_input_adjuntar_formateo() -> None:
     """Verifica que el formato real_value de un archivo adjunto genere Markdown correcto."""
     input_widget = ChatInput()
-    
+
     input_widget.attached_file_path = "C:/proyectos/lor.md"
     input_widget.attached_file_content = "# El Anillo Único\nVlad es el señor oscuro."
     input_widget.attached_placeholder = "[Archivo adjunto: lor.md]"
     input_widget.value = "[Archivo adjunto: lor.md]"
-    
+
     expected = (
         "[Archivo adjunto: lor.md]\nRuta: C:/proyectos/lor.md\n\n"
         "CONTENIDO:\n```md\n# El Anillo Único\nVlad es el señor oscuro.\n```"
@@ -136,19 +140,20 @@ def test_chat_input_adjuntar_formateo() -> None:
     assert input_widget.real_value == expected
 
 
-def test_chat_input_adjuntar_borrado_retroceso() -> None:
+@pytest.mark.asyncio
+async def test_chat_input_adjuntar_borrado_retroceso() -> None:
     """Verifica que presionar backspace elimine el archivo adjunto de un solo golpe."""
     input_widget = ChatInput()
-    
+
     input_widget.attached_file_path = "C:/proyectos/lor.md"
     input_widget.attached_file_content = "contenido"
     input_widget.attached_placeholder = "[Archivo adjunto: lor.md]"
     input_widget.value = "[Archivo adjunto: lor.md]"
-    
+
     # Presionar retroceso
     event_key = Key(key="backspace", character=None)
-    input_widget._on_key(event_key)
-    
+    await input_widget._on_key(event_key)
+
     assert input_widget.value == ""
     assert input_widget.attached_file_path is None
     assert input_widget.attached_file_content is None
@@ -156,37 +161,39 @@ def test_chat_input_adjuntar_borrado_retroceso() -> None:
     assert input_widget.real_value == ""
 
 
-def test_chat_input_adjuntar_sobreescritura() -> None:
+@pytest.mark.asyncio
+async def test_chat_input_adjuntar_sobreescritura() -> None:
     """Verifica que escribir una tecla sobre el archivo adjunto lo limpie e inicie la escritura."""
     input_widget = ChatInput()
-    
+
     input_widget.attached_file_path = "C:/proyectos/lor.md"
     input_widget.attached_file_content = "contenido"
     input_widget.attached_placeholder = "[Archivo adjunto: lor.md]"
     input_widget.value = "[Archivo adjunto: lor.md]"
-    
+
     # Presionar 'x'
     event_key = Key(key="x", character="x")
-    input_widget._on_key(event_key)
-    
+    await input_widget._on_key(event_key)
+
     assert input_widget.value == "x"
     assert input_widget.attached_file_path is None
     assert input_widget.real_value == "x"
 
 
-def test_chat_input_adjuntar_navegacion() -> None:
+@pytest.mark.asyncio
+async def test_chat_input_adjuntar_navegacion() -> None:
     """Verifica que las flechas de dirección no borren el archivo adjunto."""
     input_widget = ChatInput()
-    
+
     input_widget.attached_file_path = "C:/proyectos/lor.md"
     input_widget.attached_file_content = "contenido"
     input_widget.attached_placeholder = "[Archivo adjunto: lor.md]"
     input_widget.value = "[Archivo adjunto: lor.md]"
-    
+
     # Flecha derecha
     event_key = Key(key="right", character=None)
-    input_widget._on_key(event_key)
-    
+    await input_widget._on_key(event_key)
+
     assert input_widget.value == "[Archivo adjunto: lor.md]"
     assert input_widget.attached_file_path == "C:/proyectos/lor.md"
 

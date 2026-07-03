@@ -239,7 +239,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     doctor_parser.add_argument("--json", action="store_true", help="Imprime resultados en JSON.")
     doctor_parser.set_defaults(func=cmd_doctor)
 
-    prueba_parser = subparsers.add_parser("prueba", help="Ejecuta la demo de validación de Kimi y el pipeline completo.")
+    prueba_parser = subparsers.add_parser(
+        "prueba", help="Ejecuta la demo de validación de Kimi y el pipeline completo."
+    )
     prueba_parser.set_defaults(func=cmd_prueba)
 
     config_parser = subparsers.add_parser("config", help="Asistente interactivo de configuracion.")

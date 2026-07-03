@@ -247,7 +247,9 @@ class TestCompileVerify:
         ruta_proyecto = paths_mod.ruta_proyecto(tmp_proyecto)
         ruta_cap = ruta_proyecto / "arcos" / "acto_1" / "capitulos" / "01"
         ruta_cap.mkdir(parents=True, exist_ok=True)
-        (ruta_cap / "texto_v001.md").write_text("# Capítulo 1\nVlad caminó por el bosque.", encoding="utf-8")
+        (ruta_cap / "texto_v001.md").write_text(
+            "# Capítulo 1\nVlad caminó por el bosque.", encoding="utf-8"
+        )
 
         resultado = await registry.execute("compile_verify", {"arco": "acto_1", "capitulo": "01"})
         assert resultado["ok"]

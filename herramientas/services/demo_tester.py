@@ -8,19 +8,19 @@ funcionen de punta a punta.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 import stat
-from typing import Any, Callable
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from herramientas import config
-from herramientas.bricks import init_proyecto, crear_arco, crear_capitulo, crear_personaje
 from herramientas.api_client import crear_cliente_llm
-from herramientas.validadores import ValidadorMorgenstern
+from herramientas.bricks import crear_arco, crear_capitulo, crear_personaje, init_proyecto
 from herramientas.services.delivery_pipeline import DeliveryPipeline
+from herramientas.validadores import ValidadorMorgenstern
 from herramientas.video_pipeline import PipelineVideo
 
 
@@ -55,17 +55,21 @@ async def ejecutar_demo_completo(on_log_fn: Callable[[str], None]) -> tuple[bool
         # 2. Fase IA (Kimi/LLM Client)
         on_log_fn("[FASE 2/5] Solicitando generación ultra-corta a Kimi...")
         client = crear_cliente_llm()
-        on_log_fn(f"   Modelo activo: {getattr(client, 'model', 'desconocido')} (Proveedor: {client.proveedor})")
-        
+        modelo = getattr(client, "model", "desconocido")
+        on_log_fn(f"   Modelo activo: {modelo} (Proveedor: {client.proveedor})")
+
         system_prompt = "You are a novelist for MORGENSTERN. Write in Spanish."
         user_prompt = (
-            "Escribe exactamente una línea corta de narración y una frase de diálogo corta de Elena. "
-            "Usa raya em-dash (—) para el diálogo (ej: —Hola —dijo ella). Máximo 15 palabras."
+            "Escribe exactamente una línea corta de narración y una frase de diálogo "
+            "corta de Elena. Usa raya em-dash (—) para el diálogo "
+            "(ej: —Hola —dijo ella). Máximo 15 palabras."
         )
-        
+
         res = await client.generate(system_prompt=system_prompt, user_prompt=user_prompt)
         texto = res.texto.strip()
-        on_log_fn(f"[OK] Respuesta recibida de Kimi ({res.tokens_entrada} in / {res.tokens_salida} out):")
+        on_log_fn(
+            f"[OK] Respuesta recibida de Kimi ({res.tokens_entrada} in / {res.tokens_salida} out):"
+        )
         on_log_fn(f"   \"{texto}\"")
 
         # Guardar a archivo
@@ -85,7 +89,10 @@ async def ejecutar_demo_completo(on_log_fn: Callable[[str], None]) -> tuple[bool
         validador = ValidadorMorgenstern()
         formato_ok = validador.validar_formato_tipografico(ruta_cap)
         if not formato_ok:
-            on_log_fn("[WARN] Advertencia: El formato tipográfico no cumple al 100% (se esperaba raya em-dash). Continuamos con la compilación.")
+            on_log_fn(
+                "[WARN] Advertencia: El formato tipográfico no cumple al 100% "
+                "(se esperaba raya em-dash). Continuamos con la compilación."
+            )
         else:
             on_log_fn("[OK] Validación tipográfica aprobada.")
 
@@ -93,8 +100,12 @@ async def ejecutar_demo_completo(on_log_fn: Callable[[str], None]) -> tuple[bool
         on_log_fn("[FASE 4/5] Iniciando compilación de EPUB y renderizado local de audio (TTS)...")
 
         # Mockear renderizado de vídeo porque no hay material loop (.mp4)
-        def mock_renderizar_video(self: Any, output: Path | None = None, manifest_manager: Any = None) -> Path:
-            out_path = output or (self.ruta_proyecto / "distribucion" / "video" / f"{self.proyecto}_trailer.mp4")
+        def mock_renderizar_video(
+            self: Any, output: Path | None = None, manifest_manager: Any = None
+        ) -> Path:
+            out_path = output or (
+                self.ruta_proyecto / "distribucion" / "video" / f"{self.proyecto}_trailer.mp4"
+            )
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text("dummy video content", encoding="utf-8")
             return out_path
