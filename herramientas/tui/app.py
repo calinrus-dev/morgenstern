@@ -61,6 +61,7 @@ from herramientas.services.budget_guard import BudgetExceededError
 from herramientas.services.context_shield import ContextShield
 from herramientas.services.git_checkpoint import GitCheckpointError, GitCheckpointService
 from herramientas.services.models import Artifact, Task
+from herramientas.tui.action_handlers import ActionHandlers
 from herramientas.tui.command_handlers import TUICommandHandlers
 from herramientas.tui.command_provider import MorgenCommandProvider
 from herramientas.tui.screens.onboarding import OnboardingScreen
@@ -271,7 +272,18 @@ class MorgensternTUI(App[None]):
         self._autopilot_worker: AutopilotWorker | None = None
         self._proyectos_checkpoint_inicial: set[str] = set()
         self._handlers = TUICommandHandlers(self)
+        self.action_handlers = ActionHandlers(self)
         self._slash = SlashCommandDispatcher(self._handlers)
+
+    def __getattr__(self, name: str) -> Any:
+        """Delega dinámicamente las acciones Textual a ActionHandlers."""
+        if name.startswith("action_"):
+            handlers = self.__dict__.get("action_handlers")
+            if handlers is not None:
+                handler = getattr(handlers, name, None)
+                if handler is not None:
+                    return handler
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -918,10 +930,7 @@ class MorgensternTUI(App[None]):
                     "`r/a/v/b/i/e` acciones rápidas.
 """
         self.query_one("#visor", Markdown).update(ayuda)
-        self.action_tab("explorador")
-
-    def action_focus_command(self) -> None:
-        self.query_one("#command-input", Input).focus()
+        self.action_handlers.action_tab("explorador")
 
     def _focus_command_with_text(self, texto: str) -> None:
         input_cmd = self.query_one("#command-input", Input)
@@ -942,15 +951,6 @@ class MorgensternTUI(App[None]):
                 severity="error",
                 timeout=6,
             )
-
-    def action_tab(self, tab_id: str) -> None:
-        tabs = self.query_one(TabbedContent)
-        mapping = {
-            "explorador": "explorador-tab",
-            "consola": "consola-tab",
-            "chat": "chat-tab",
-        }
-        tabs.active = mapping.get(tab_id, tab_id)
 
     # ── Chat con agente ──────────────────────────────────────
     async def _enviar_chat(self, mensaje: str) -> None:
@@ -1187,15 +1187,6 @@ class MorgensternTUI(App[None]):
         return True
 
     # ── Acciones de pipeline ─────────────────────────────────
-    def action_redactar(self) -> None:
-        scope = self._requiere_capitulo("redactar")
-        if scope is None:
-            return
-        proyecto, arco, capitulo = scope
-        self._log(f"Lanzando orquestador para {proyecto}/{arco}/{capitulo}...")
-        task = self._redactar_capitulo(proyecto, arco, capitulo)
-        asyncio.create_task(self._tarea_con_progreso(task))
-
     async def _redactar_capitulo(self, proyecto: str, arco: str, capitulo: str) -> None:
         respuesta = await tui_services.servicio_generar_borrador(proyecto, arco, capitulo)
         servicio = ArtifactService(proyecto)
@@ -1248,54 +1239,20 @@ class MorgensternTUI(App[None]):
     def _preparar_modificar_artefacto(self, task_id: str) -> None:
         self._focus_command_with_text(f"/modificar {task_id} ")
 
-    def action_auditar(self) -> None:
-        scope = self._requiere_capitulo("auditar")
-        if scope is None:
-            return
-        proyecto, arco, capitulo = scope
-        task = self._auditar_capitulo(proyecto, arco, capitulo)
-        asyncio.create_task(self._tarea_con_progreso(task))
-
     async def _auditar_capitulo(self, proyecto: str, arco: str, capitulo: str) -> None:
         texto = await tui_services.servicio_auditar_capitulo(proyecto, arco, capitulo)
         self._log("[b]Auditoría narrativa:[/b]")
         self._log(texto)
-
-    def action_validar(self) -> None:
-        scope = self._requiere_capitulo("validar")
-        if scope is None:
-            return
-        proyecto, arco, capitulo = scope
-        task = self._validar_capitulo(proyecto, arco, capitulo)
-        asyncio.create_task(self._tarea_con_progreso(task))
 
     async def _validar_capitulo(self, proyecto: str, arco: str, capitulo: str) -> None:
         ok = tui_services.servicio_validar_capitulo(proyecto, arco, capitulo)
         color = "green" if ok else "red"
         self._log(f"[{color}]Validación {'APROBADA' if ok else 'RECHAZADA'}[/{color}]")
 
-    def action_compilar(self) -> None:
-        if not self._requiere_proyecto("compilar"):
-            return
-        proyecto = self.active_project
-        if proyecto is None:
-            return
-        task = self._compilar_proyecto(proyecto)
-        asyncio.create_task(self._tarea_con_progreso(task))
-
     async def _compilar_proyecto(self, proyecto: str) -> None:
         ruta_salida = tui_services.servicio_compilar_proyecto(proyecto)
         self.notify(f"EPUB generado: {ruta_salida.name}", title="Compilador", timeout=4)
         self._log(f"[green]EPUB generado: {ruta_salida}[/green]")
-
-    def action_audio(self) -> None:
-        if not self._requiere_proyecto("audio"):
-            return
-        proyecto = self.active_project
-        if proyecto is None:
-            return
-        self.notify("Renderizando audio en segundo plano...", title="Audio", timeout=4)
-        asyncio.create_task(self._renderizar_audio(proyecto))
 
     async def _renderizar_audio(self, proyecto: str) -> None:
         self._mostrar_progreso(True)
@@ -1317,15 +1274,6 @@ class MorgensternTUI(App[None]):
         finally:
             self._mostrar_progreso(False)
 
-    def action_video(self) -> None:
-        if not self._requiere_proyecto("video"):
-            return
-        proyecto = self.active_project
-        if proyecto is None:
-            return
-        self.notify("Renderizando video en segundo plano...", title="Video", timeout=4)
-        asyncio.create_task(self._renderizar_video(proyecto))
-
     async def _renderizar_video(self, proyecto: str) -> None:
         self._mostrar_progreso(True)
         try:
@@ -1345,15 +1293,6 @@ class MorgensternTUI(App[None]):
             self._log(f"[red]Video falló: {exc}[/red]")
         finally:
             self._mostrar_progreso(False)
-
-    def action_exportar(self) -> None:
-        if not self._requiere_proyecto("exportar"):
-            return
-        proyecto = self.active_project
-        if proyecto is None:
-            return
-        self.notify("Exportando entregables (EPUB + audio + vídeo)...", title="Exportar", timeout=4)
-        asyncio.create_task(self._exportar_entregables(proyecto))
 
     async def _exportar_entregables(self, proyecto: str) -> None:
         self._mostrar_progreso(True)
@@ -1397,14 +1336,6 @@ class MorgensternTUI(App[None]):
             self._log(f"[red]Exportación falló: {exc}[/red]")
         finally:
             self._mostrar_progreso(False)
-
-    def action_inyectar(self) -> None:
-        scope = self._requiere_capitulo("inyectar")
-        if scope is None:
-            return
-        proyecto, arco, capitulo = scope
-        task = self._inyectar_cambios(proyecto, arco, capitulo)
-        asyncio.create_task(self._tarea_con_progreso(task))
 
     async def _inyectar_cambios(self, proyecto: str, arco: str, capitulo: str) -> None:
         ruta = await tui_services.servicio_reescribir_capitulo(proyecto, arco, capitulo)

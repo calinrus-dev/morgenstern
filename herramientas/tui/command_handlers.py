@@ -176,37 +176,37 @@ class TUICommandHandlers:
     def _cmd_redactar(self, args: list[str]) -> None:
         """Orquesta el capítulo activo."""
         del args  # No se usan.
-        self.app.action_redactar()
+        self.app.action_handlers.action_redactar()
 
     def _cmd_auditar(self, args: list[str]) -> None:
         """Audita el capítulo activo."""
         del args  # No se usan.
-        self.app.action_auditar()
+        self.app.action_handlers.action_auditar()
 
     def _cmd_compilar(self, args: list[str]) -> None:
         """Compila el proyecto activo a EPUB."""
         del args  # No se usan.
-        self.app.action_compilar()
+        self.app.action_handlers.action_compilar()
 
     def _cmd_validar(self, args: list[str]) -> None:
         """Valida el capítulo activo."""
         del args  # No se usan.
-        self.app.action_validar()
+        self.app.action_handlers.action_validar()
 
     def _cmd_audio(self, args: list[str]) -> None:
         """Renderiza audio del proyecto activo."""
         del args  # No se usan.
-        self.app.action_audio()
+        self.app.action_handlers.action_audio()
 
     def _cmd_video(self, args: list[str]) -> None:
         """Renderiza vídeo del proyecto activo."""
         del args  # No se usan.
-        self.app.action_video()
+        self.app.action_handlers.action_video()
 
     def _cmd_inyectar(self, args: list[str]) -> None:
         """Aplica cambios del cliente al capítulo activo."""
         del args  # No se usan.
-        self.app.action_inyectar()
+        self.app.action_handlers.action_inyectar()
 
     # ── Chat y sesiones ──────────────────────────────────────
 
@@ -332,7 +332,7 @@ class TUICommandHandlers:
             "[dim]Escribe /help para la lista completa de comandos.[/dim]",
         ]
         self.app.query_one("#visor", Markdown).update("\n".join(lineas))
-        self.app.action_tab("explorador")
+        self.app.action_handlers.action_tab("explorador")
 
     # ── Contexto ─────────────────────────────────────────────
 
@@ -348,7 +348,7 @@ class TUICommandHandlers:
             if patron in ExplorerPanel._label_str(nodo).lower():
                 nodo.expand()
                 tree.select_node(nodo)
-                self.app.action_tab("explorador")
+                self.app.action_handlers.action_tab("explorador")
                 return
         self.app.notify(f"No se encontró '{patron}'", title="Buscar", severity="warning")
 
@@ -367,7 +367,7 @@ class TUICommandHandlers:
         else:
             ruta = base / "config_proyecto.md"
         self.app._mostrar_archivo(ruta)
-        self.app.action_tab("explorador")
+        self.app.action_handlers.action_tab("explorador")
 
     def _cmd_personajes(self, args: list[str]) -> None:
         """Lista los personajes del proyecto activo."""
@@ -384,7 +384,7 @@ class TUICommandHandlers:
             "\n".join(f"- {n}" for n in nombres) if nombres else "_Sin personajes_"
         )
         self.app.query_one("#visor", Markdown).update(texto)
-        self.app.action_tab("explorador")
+        self.app.action_handlers.action_tab("explorador")
 
     def _cmd_mundo(self, args: list[str]) -> None:
         """Lista los archivos de mundo del proyecto activo."""
@@ -402,7 +402,7 @@ class TUICommandHandlers:
             rel = archivo.relative_to(ruta)
             lineas.append(f"- {rel}")
         self.app.query_one("#visor", Markdown).update("\n".join(lineas))
-        self.app.action_tab("explorador")
+        self.app.action_handlers.action_tab("explorador")
 
     def _cmd_config(self, args: list[str]) -> None:
         """Muestra la configuración de entorno relevante."""
@@ -443,7 +443,7 @@ class TUICommandHandlers:
             ]
         )
         self.app.query_one("#visor", Markdown).update("\n".join(lineas))
-        self.app.action_tab("explorador")
+        self.app.action_handlers.action_tab("explorador")
 
     # ── Producción ───────────────────────────────────────────
 
@@ -664,7 +664,7 @@ class TUICommandHandlers:
                     f"({arco['progreso']}%) — {arco['palabras']} palabras"
                 )
             self.app.query_one("#visor", Markdown).update("\n".join(lineas))
-            self.app.action_tab("explorador")
+            self.app.action_handlers.action_tab("explorador")
         except Exception as exc:
             self.app.notify(f"No se pudo generar el estado: {exc}", severity="error")
 
@@ -688,7 +688,7 @@ class TUICommandHandlers:
                 presupuesto = f"${costes.presupuesto_usd:.2f} ({pct:.1f}% usado)"
                 lineas.append(f"- **Presupuesto:** {presupuesto}")
             self.app.query_one("#visor", Markdown).update("\n".join(lineas))
-            self.app.action_tab("explorador")
+            self.app.action_handlers.action_tab("explorador")
         except Exception as exc:
             self.app.notify(f"No se pudieron cargar costes: {exc}", severity="error")
 
