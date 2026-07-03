@@ -124,6 +124,11 @@ class RespuestaLLM:
         self.tool_calls = tool_calls or []
         self.pensamiento = pensamiento
 
+    @property
+    def tokens_total(self) -> int:
+        """Total de tokens consumidos en la llamada (entrada + salida)."""
+        return self.tokens_entrada + self.tokens_salida
+
 
 class LLMClient(ABC):
     proveedor: str

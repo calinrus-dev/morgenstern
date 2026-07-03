@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -74,7 +75,7 @@ def test_task_registry_persistencia_jsonl(tmp_path: Path) -> None:
     assert reg2.tareas[t1.id].status == TaskStatus.APPROVED
 
 
-def test_task_registry_persistencia_por_proyecto(tmp_path: Path, monkeypatch: object) -> None:
+def test_task_registry_persistencia_por_proyecto(tmp_path: Path, monkeypatch: Any) -> None:
     from herramientas import paths as paths_mod
 
     monkeypatch.setattr(paths_mod, "ROOT_DIR", tmp_path)

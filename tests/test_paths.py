@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 import pytest
 
 from herramientas.paths import (
@@ -43,8 +46,8 @@ from herramientas.paths import (
     ],
 )
 def test_helpers_ruta_resuelven_correctamente(
-    helper: callable,
-    args: tuple,
+    helper: Callable[..., Any],
+    args: tuple[Any, ...],
     esperado: object,
 ) -> None:
     assert helper(*args) == esperado
