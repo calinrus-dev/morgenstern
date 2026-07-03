@@ -106,6 +106,8 @@ def _retry_policy_unificado(
 
 
 class RespuestaLLM:
+    """Respuesta normalizada de cualquier proveedor de LLM."""
+
     def __init__(
         self,
         texto: str,

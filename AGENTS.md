@@ -77,6 +77,7 @@ Nunca introduzcas dependencias de contenido en `/herramientas/`. Nunca pongas l�
 - **Nuevos proveedores de LLM**: `crear_cliente_llm()` soporta `openrouter` (requiere `OPENROUTER_API_KEY`, `OPENROUTER_HTTP_REFERER`, `OPENROUTER_X_TITLE`) y `deepseek` (requiere `DEEPSEEK_API_KEY`). Ambos son compatibles OpenAI.
 - **Resolución de endpoint Kimi**: `KimiClient` detecta automáticamente el endpoint según el prefijo de la key: `sk-kimi-*` usa `https://api.kimi.com/coding/v1`; otras keys de Moonshot usan `https://api.moonshot.cn/v1`. Solo forzar `KIMI_BASE_URL` para proxies personalizados.
 - **Modelos de razonamiento**: `RespuestaLLM` expone `pensamiento`, extraído de `reasoning_content` (APIs nativas) o del tag `<think>` en el texto (heurística para modelos locales). Los modelos `kimi-k2.*` fuerzan `temperature=1`.
+- **Métricas de respuesta**: `RespuestaLLM` expone `tokens_entrada`, `tokens_salida` y `tokens_total` para contabilización de uso y costes.
 - **Streaming de tokens**: la TUI soporta `/stream <mensaje>` consumiendo `generate_stream()` de los clientes OpenAI-compatible.
 - **Recuperación híbrida**: `ContextRetriever` combina TF-IDF y embeddings con RRF; si fallan los embeddings, se usa TF-IDF puro.
 - **Backend vectorial embebido**: activa `MORGENSTERN_USE_SQLITE_VEC=true` para usar `VectorStore`/`sqlite-vec` como backend de embeddings; el índice JSON legacy sigue disponible como respaldo.
