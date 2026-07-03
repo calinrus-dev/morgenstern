@@ -71,3 +71,26 @@ def test_dispatch_linea_vacia_no_hace_nada(dispatcher, app):
 
 def test_commands_ordenados(dispatcher):
     assert dispatcher.commands() == sorted(dispatcher.commands())
+
+
+class HandlerHost:
+    """Objeto anfitrión que agrupa handlers, como TUICommandHandlers."""
+
+    def __init__(self):
+        self.logs: list[str] = []
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def _log(self, mensaje: str) -> None:
+        self.logs.append(mensaje)
+
+    def _cmd_hola(self, args: list[str]) -> str:
+        self.calls.append(("hola", args))
+        return "hola"
+
+
+def test_dispatcher_acepta_objeto_de_handlers():
+    host = HandlerHost()
+    dispatcher = SlashCommandDispatcher(host)
+    assert "hola" in dispatcher.commands()
+    dispatcher.dispatch("/hola mundo")
+    assert host.calls == [("hola", ["mundo"])]
