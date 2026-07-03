@@ -38,6 +38,7 @@ from herramientas.services.notification_service import (
     WebhookBackend,
 )
 from herramientas.services.patch_agent import PatchAgent, PatchAgentError
+from herramientas.services.slash_command_dispatcher import SlashCommandDispatcher
 from herramientas.services.state_machine import FlightMode, StateMachine
 from herramientas.services.task_registry import TaskRegistry, TaskRegistryError
 from herramientas.services.tool_registry import ToolRegistry, ToolRegistryError
@@ -79,6 +80,7 @@ __all__ = [
     "PatchAgent",
     "PatchAgentError",
     "RetrievalResult",
+    "SlashCommandDispatcher",
     "SlackBackend",
     "SpecialistVerdict",
     "StateMachine",

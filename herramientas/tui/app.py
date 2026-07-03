@@ -18,7 +18,6 @@ import contextlib
 import json
 import logging
 import os
-import shlex
 import time
 from collections.abc import Coroutine
 from pathlib import Path
@@ -55,6 +54,7 @@ from herramientas.services import (
     FlightMode,
     MemoryCompactor,
     NotificationService,
+    SlashCommandDispatcher,
     StateMachine,
     TaskRegistry,
     ToolRegistry,
@@ -273,6 +273,7 @@ class MorgensternTUI(App[None]):
         self.task_registry = TaskRegistry()
         self._autopilot_worker: AutopilotWorker | None = None
         self._proyectos_checkpoint_inicial: set[str] = set()
+        self._slash = SlashCommandDispatcher(self)
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -611,8 +612,9 @@ class MorgensternTUI(App[None]):
             "Responde en español, de forma concisa y útil."
         )
 
-    def _cmd_system(self) -> None:
+    def _cmd_system(self, args: list[str]) -> None:
         """Abre un editor modal para el system prompt del proyecto activo."""
+        del args  # No se usan, se mantiene la firma uniforme.
         proyecto = self.active_project
         ruta = self._ruta_system_prompt(proyecto)
         contenido = self._cargar_system_prompt()
@@ -645,6 +647,74 @@ class MorgensternTUI(App[None]):
             callback=_guardar,
         )
 
+    # ── Wrappers normalizados de comandos slash ──────────────
+    def _cmd_help(self, args: list[str]) -> None:
+        """Muestra la ayuda formateada en el visor."""
+        del args  # No se usan.
+        self._mostrar_ayuda()
+
+    def _cmd_clear(self, args: list[str]) -> None:
+        """Limpia el panel de consola."""
+        del args  # No se usan.
+        self.query_one("#consola", RichLog).clear()
+
+    def _cmd_redactar(self, args: list[str]) -> None:
+        """Orquesta el capítulo activo."""
+        del args  # No se usan.
+        self.action_redactar()
+
+    def _cmd_auditar(self, args: list[str]) -> None:
+        """Audita el capítulo activo."""
+        del args  # No se usan.
+        self.action_auditar()
+
+    def _cmd_compilar(self, args: list[str]) -> None:
+        """Compila el proyecto activo a EPUB."""
+        del args  # No se usan.
+        self.action_compilar()
+
+    def _cmd_validar(self, args: list[str]) -> None:
+        """Valida el capítulo activo."""
+        del args  # No se usan.
+        self.action_validar()
+
+    def _cmd_audio(self, args: list[str]) -> None:
+        """Renderiza audio del proyecto activo."""
+        del args  # No se usan.
+        self.action_audio()
+
+    def _cmd_video(self, args: list[str]) -> None:
+        """Renderiza vídeo del proyecto activo."""
+        del args  # No se usan.
+        self.action_video()
+
+    def _cmd_inyectar(self, args: list[str]) -> None:
+        """Aplica cambios del cliente al capítulo activo."""
+        del args  # No se usan.
+        self.action_inyectar()
+
+    def _cmd_reload(self, args: list[str]) -> None:
+        """Recarga el explorador de proyectos."""
+        del args  # No se usan.
+        self._cargar_explorador()
+
+    def _cmd_guardar(self, args: list[str]) -> None:
+        """Fuerza el guardado del chat activo."""
+        del args  # No se usan.
+        self._guardar_chat_activo()
+        self.notify("Chat guardado", title="Chat", timeout=3)
+
+    def _cmd_compactar(self, args: list[str]) -> None:
+        """Compacta manualmente la memoria del chat."""
+        del args  # No se usan.
+        asyncio.create_task(self._compactar_memoria_si_necesario())
+
+    def _cmd_limpiar_chat(self, args: list[str]) -> None:
+        """Limpia el historial visible del chat."""
+        del args  # No se usan.
+        self.chat_history.clear()
+        self.query_one("#chat-panel", ChatPanel).query_one("#chat-log", RichLog).clear()
+
     # ── Comandos ─────────────────────────────────────────────
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "command-input":
@@ -674,103 +744,10 @@ class MorgensternTUI(App[None]):
             # Fallback conversacional: cualquier texto sin / va al agente.
             asyncio.create_task(self._enviar_chat(comando))
             return
-        partes = shlex.split(comando[1:])
-        if not partes:
-            return
-        accion = partes[0].lower()
-        args = partes[1:]
-        self._log(f"[bold]>{comando}[/bold]")
+        self._slash.dispatch(comando)
 
-        if accion == "help":
-            self._mostrar_ayuda()
-        elif accion == "info":
-            self._cmd_info()
-        elif accion == "clear":
-            self.query_one("#consola", RichLog).clear()
-        elif accion == "chat":
-            self._cmd_chat(args)
-        elif accion == "stream":
-            self._cmd_stream(args)
-        elif accion == "system":
-            self._cmd_system()
-        elif accion == "find":
-            self._cmd_find(args)
-        elif accion == "init":
-            self._cmd_init(args)
-        elif accion == "arco":
-            self._cmd_arco(args)
-        elif accion == "capitulo":
-            self._cmd_capitulo(args)
-        elif accion == "personaje":
-            self._cmd_personaje(args)
-        elif accion == "redactar":
-            self.action_redactar()
-        elif accion == "auditar":
-            self.action_auditar()
-        elif accion == "compilar":
-            self.action_compilar()
-        elif accion == "validar":
-            self.action_validar()
-        elif accion == "audio":
-            self.action_audio()
-        elif accion == "video":
-            self.action_video()
-        elif accion == "prueba":
-            self._cmd_prueba()
-        elif accion == "sesiones":
-            self._cmd_sesiones()
-        elif accion == "adjuntar":
-            self._cmd_adjuntar()
-        elif accion == "exportar":
-            self._cmd_exportar(args)
-        elif accion == "inyectar":
-            self.action_inyectar()
-        elif accion == "resumen":
-            self._cmd_resumen()
-        elif accion == "personajes":
-            self._cmd_personajes()
-        elif accion == "mundo":
-            self._cmd_mundo()
-        elif accion == "config":
-            self._cmd_config()
-        elif accion == "artefactos":
-            self._cmd_artefactos()
-        elif accion == "aceptar":
-            self._cmd_aceptar(args)
-        elif accion == "denegar":
-            self._cmd_denegar(args)
-        elif accion == "modificar":
-            self._cmd_modificar(args)
-        elif accion == "revert":
-            self._cmd_revert(args)
-        elif accion == "plan":
-            self._cmd_plan(args)
-        elif accion == "auto":
-            self._cmd_auto()
-        elif accion == "stop":
-            self._cmd_stop()
-        elif accion == "status":
-            self._cmd_status()
-        elif accion == "costes":
-            self._cmd_costes()
-        elif accion == "dashboard":
-            self._cmd_dashboard()
-        elif accion == "reload":
-            self._cargar_explorador()
-        elif accion == "tema":
-            self._cmd_tema()
-        elif accion == "guardar":
-            self._guardar_chat_activo()
-            self.notify("Chat guardado", title="Chat", timeout=3)
-        elif accion == "compactar":
-            asyncio.create_task(self._compactar_memoria_si_necesario())
-        elif accion == "limpiar_chat":
-            self.chat_history.clear()
-            self.query_one("#chat-panel", ChatPanel).query_one("#chat-log", RichLog).clear()
-        else:
-            self._log(f"[red]Comando desconocido: {accion}. Usa /help.[/red]")
-
-    def _cmd_prueba(self) -> None:
+    def _cmd_prueba(self, args: list[str]) -> None:
+        del args  # No se usan.
         async def run_prueba() -> None:
             self._log("[bold yellow]Iniciando demo de integración con Kimi...[/bold yellow]")
             from herramientas.services.demo_tester import ejecutar_demo_completo
@@ -787,7 +764,8 @@ class MorgensternTUI(App[None]):
                 self.notify(f"Prueba fallida: {mensaje}", title="Prueba", severity="error")
         asyncio.create_task(run_prueba())
 
-    def _cmd_sesiones(self) -> None:
+    def _cmd_sesiones(self, args: list[str]) -> None:
+        del args  # No se usan.
         if not self._requiere_cap_chat():
             return
         from herramientas.tui.screens.session_select import SessionSelectScreen
@@ -801,7 +779,8 @@ class MorgensternTUI(App[None]):
 
         self.push_screen(SessionSelectScreen(app_instance=self), callback=_cargar_seleccionada)
 
-    def _cmd_adjuntar(self) -> None:
+    def _cmd_adjuntar(self, args: list[str]) -> None:
+        del args  # No se usan.
         async def run_adjuntar() -> None:
             chat_input = self.query_one("#chat-input")
             if hasattr(chat_input, "adjuntar_archivo"):
@@ -929,7 +908,8 @@ class MorgensternTUI(App[None]):
             self._actualizar_status_bar()
         self.notify(f"Sesión renombrada a '{nuevo}'", title="Chat", timeout=4)
 
-    def _cmd_resumen(self) -> None:
+    def _cmd_resumen(self, args: list[str]) -> None:
+        del args  # No se usan.
         nodo = self.active_node
         if not nodo or not nodo.proyecto:
             self.notify("Selecciona un proyecto, arco o capítulo.", severity="warning")
@@ -944,7 +924,8 @@ class MorgensternTUI(App[None]):
         self._mostrar_archivo(ruta)
         self.action_tab("explorador")
 
-    def _cmd_personajes(self) -> None:
+    def _cmd_personajes(self, args: list[str]) -> None:
+        del args  # No se usan.
         if not self.active_project:
             self.notify("Selecciona un proyecto.", severity="warning")
             return
@@ -959,7 +940,8 @@ class MorgensternTUI(App[None]):
         self.query_one("#visor", Markdown).update(texto)
         self.action_tab("explorador")
 
-    def _cmd_mundo(self) -> None:
+    def _cmd_mundo(self, args: list[str]) -> None:
+        del args  # No se usan.
         if not self.active_project:
             self.notify("Selecciona un proyecto.", severity="warning")
             return
@@ -975,7 +957,8 @@ class MorgensternTUI(App[None]):
         self.query_one("#visor", Markdown).update("\n".join(lineas))
         self.action_tab("explorador")
 
-    def _cmd_config(self) -> None:
+    def _cmd_config(self, args: list[str]) -> None:
+        del args  # No se usan.
         vars_relevantes = [
             "LLM_PROVIDER",
             "LLM_MODEL",
@@ -1014,8 +997,9 @@ class MorgensternTUI(App[None]):
         self.query_one("#visor", Markdown).update("\n".join(lineas))
         self.action_tab("explorador")
 
-    def _cmd_tema(self) -> None:
+    def _cmd_tema(self, args: list[str]) -> None:
         """Alterna entre modo claro y oscuro."""
+        del args  # No se usan.
         self.dark = not self.dark  # type: ignore[has-type]
         modo = "oscuro" if self.dark else "claro"
         self.notify(f"Tema cambiado a {modo}", title="Tema", timeout=3)
@@ -1120,8 +1104,9 @@ class MorgensternTUI(App[None]):
             self._log(f"[red]Error exportando obra: {exc}[/red]")
             self.notify(f"Exportación fallida: {exc}", severity="error", timeout=6)
 
-    def _cmd_info(self) -> None:
+    def _cmd_info(self, args: list[str]) -> None:
         """Muestra versión, entorno y estado actual."""
+        del args  # No se usan.
         import platform
 
         from herramientas import __version__
@@ -1155,7 +1140,8 @@ class MorgensternTUI(App[None]):
         self.query_one("#visor", Markdown).update("\n".join(lineas))
         self.action_tab("explorador")
 
-    def _cmd_artefactos(self) -> None:
+    def _cmd_artefactos(self, args: list[str]) -> None:
+        del args  # No se usan.
         if not self.active_project:
             self.notify("Selecciona un proyecto.", severity="warning")
             return
@@ -1168,7 +1154,8 @@ class MorgensternTUI(App[None]):
         for art in artefactos:
             self._log(f"- {art.task_id} ({art.tipo}) {art.arco}/{art.capitulo}")
 
-    def _cmd_status(self) -> None:
+    def _cmd_status(self, args: list[str]) -> None:
+        del args  # No se usan.
         if not self.active_project:
             self.notify("Selecciona un proyecto.", severity="warning")
             return
@@ -1200,7 +1187,8 @@ class MorgensternTUI(App[None]):
         except Exception as exc:
             self.notify(f"No se pudo generar el estado: {exc}", severity="error")
 
-    def _cmd_costes(self) -> None:
+    def _cmd_costes(self, args: list[str]) -> None:
+        del args  # No se usan.
         if not self.active_project:
             self.notify("Selecciona un proyecto.", severity="warning")
             return
@@ -1222,7 +1210,8 @@ class MorgensternTUI(App[None]):
         except Exception as exc:
             self.notify(f"No se pudieron cargar costes: {exc}", severity="error")
 
-    def _cmd_dashboard(self) -> None:
+    def _cmd_dashboard(self, args: list[str]) -> None:
+        del args  # No se usan.
         if not self.active_project:
             self.notify("Selecciona un proyecto.", severity="warning")
             return
@@ -1307,7 +1296,8 @@ class MorgensternTUI(App[None]):
             timeout=4,
         )
 
-    def _cmd_auto(self) -> None:
+    def _cmd_auto(self, args: list[str]) -> None:
+        del args  # No se usan.
         if self.state_machine.es(FlightMode.AUTO_RUNNING):
             self.notify("El piloto automático ya está activo.", severity="warning")
             return
@@ -1322,7 +1312,8 @@ class MorgensternTUI(App[None]):
         self.notify("Piloto automático activado.", title="Auto", timeout=4)
         asyncio.create_task(self._ejecutar_tareas_auto())
 
-    def _cmd_stop(self) -> None:
+    def _cmd_stop(self, args: list[str]) -> None:
+        del args  # No se usan.
         if self._autopilot_worker:
             self._autopilot_worker.detener()
         self.state_machine.transicionar(FlightMode.AUTO_HALTED)
