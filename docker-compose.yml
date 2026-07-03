@@ -1,0 +1,20 @@
+services:
+  morgenstern:
+    build: .
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./.env:/home/morgen/app/.env:ro
+      - ./proyectos:/home/morgen/app/proyectos
+      - morgen-cache:/home/morgen/app/cache
+      - morgen-logs:/home/morgen/app/logs
+      - morgen-models:/home/morgen/app/modelos/tts
+    environment:
+      - MORGENSTERN_ROOT=/home/morgen/app
+      - FFMPEG_PATH=/usr/bin/ffmpeg
+      - FFPROBE_PATH=/usr/bin/ffprobe
+
+volumes:
+  morgen-cache:
+  morgen-logs:
+  morgen-models:

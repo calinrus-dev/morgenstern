@@ -1,0 +1,34 @@
+#!/bin/sh
+# Hook pre-commit de MORGENSTERN.
+# Bloquea commits de .env y API keys expuestas, y ejecuta calidad/tests.
+
+set -e
+
+# 1. Bloquear archivos .env
+if git diff --cached --name-only | grep -qE '\.env$'; then
+    echo "[FAIL] No subas el archivo .env al repositorio."
+    exit 1
+fi
+
+# 2. Bloquear API keys comunes en el diff
+if git diff --cached | grep -qE 'sk-[a-zA-Z0-9]{32,}|sk-ant-[a-zA-Z0-9]{32,}'; then
+    echo "[FAIL] Se ha detectado una API Key expuesta en los cambios. Corrige antes de confirmar."
+    exit 1
+fi
+
+# 3. Calidad y tests
+if [ -f ".venv/bin/python" ]; then
+    PYTHON=".venv/bin/python"
+elif [ -f ".venv/Scripts/python.exe" ]; then
+    PYTHON=".venv/Scripts/python.exe"
+else
+    PYTHON="python"
+fi
+
+echo "[INFO] Ejecutando ruff..."
+$PYTHON -m ruff check .
+
+echo "[INFO] Ejecutando pytest..."
+$PYTHON -m pytest -q
+
+echo "[OK] Pre-commit pasado."

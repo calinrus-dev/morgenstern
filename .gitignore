@@ -1,0 +1,58 @@
+# MORGENSTERN — Ignorados
+
+# Entorno virtual aislado
+.venv/
+venv/
+env/
+
+# Variables de entorno y secretos
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+# Cachés y bytecode Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Logs y telemetría
+logs/
+*.log
+
+# Modelos y checkpoints descargados (pesados)
+modelos/
+*.bin
+*.safetensors
+*.ckpt
+*.pth
+*.onnx
+
+# Outputs de distribución generados automáticamente
+proyectos/*/distribucion/epub/
+proyectos/*/distribucion/audio/
+proyectos/*/distribucion/video/
+
+# Artefactos temporales
+*.tmp
+*.temp
+.cache/
+
+# Editores
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+
+# Proyectos e IP privada del monorepo
+proyectos/

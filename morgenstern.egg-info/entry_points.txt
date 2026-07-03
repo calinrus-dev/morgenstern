@@ -1,0 +1,9 @@
+[console_scripts]
+morgen = herramientas.cli:main
+morgen-audio = herramientas.audio_pipeline:main
+morgen-bricks = herramientas.bricks:main
+morgen-build = herramientas.compilador:main
+morgen-tui = herramientas.tui:main
+morgen-validate = herramientas.validadores:main
+morgen-video = herramientas.video_pipeline:main
+morgenstern = herramientas.tui:main

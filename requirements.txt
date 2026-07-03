@@ -1,0 +1,3 @@
+# Instalación de MORGENSTERN con todos los extras de producción.
+# Para desarrollo usa: pip install -e ".[dev,audio,embeddings]"
+-e .[audio,embeddings]
