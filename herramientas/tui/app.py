@@ -14,7 +14,6 @@ Diseño robusto:
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import time
@@ -38,7 +37,6 @@ from textual.widgets import (
     TabbedContent,
     TabPane,
 )
-from textual.widgets._tree import TreeNode
 
 from herramientas import config, setup_assistant, tui_services
 from herramientas import paths as paths_mod
@@ -47,10 +45,7 @@ from herramientas.services import (
     ArtifactService,
     AutopilotHaltedError,
     AutopilotWorker,
-    ContextRetriever,
-    DashboardService,
     FlightMode,
-    MemoryCompactor,
     NotificationService,
     SlashCommandDispatcher,
     StateMachine,
@@ -62,8 +57,10 @@ from herramientas.services.context_shield import ContextShield
 from herramientas.services.git_checkpoint import GitCheckpointError, GitCheckpointService
 from herramientas.services.models import Artifact, Task
 from herramientas.tui.action_handlers import ActionHandlers
+from herramientas.tui.chat_manager import ChatManager
 from herramientas.tui.command_handlers import TUICommandHandlers
 from herramientas.tui.command_provider import MorgenCommandProvider
+from herramientas.tui.explorer_manager import ExplorerManager
 from herramientas.tui.screens.onboarding import OnboardingScreen
 from herramientas.tui.screens.setup_screen import SetupScreen
 from herramientas.tui.screens.splash import SplashScreen
@@ -273,6 +270,8 @@ class MorgensternTUI(App[None]):
         self._proyectos_checkpoint_inicial: set[str] = set()
         self._handlers = TUICommandHandlers(self)
         self.action_handlers = ActionHandlers(self)
+        self.chat_manager = ChatManager(self)
+        self.explorer_manager = ExplorerManager(self)
         self._slash = SlashCommandDispatcher(self._handlers)
 
     def __getattr__(self, name: str) -> Any:
@@ -352,13 +351,15 @@ class MorgensternTUI(App[None]):
 
     def _continuar_arranque(self) -> None:
         """Flujo comun de arranque tras splash/setup."""
-        self._cargar_explorador()
+        self.explorer_manager._cargar_explorador()
         self.notify(
             "MORGENSTERN v13.0 listo. Usa /help para ver comandos.",
             title="Bienvenido",
             timeout=4,
         )
-        self._chat("system", "Agente literario listo. Selecciona un proyecto y hazme una pregunta.")
+        self.chat_manager._chat(
+            "system", "Agente literario listo. Selecciona un proyecto y hazme una pregunta."
+        )
         try:
             self.llm_client = crear_cliente_llm(self._llm_provider or os.getenv("LLM_PROVIDER"))
             self._context_shield = ContextShield(
@@ -403,9 +404,6 @@ class MorgensternTUI(App[None]):
             self.task_registry = TaskRegistry()
 
     # ── Explorador con lazy loading ──────────────────────────
-    def _cargar_explorador(self) -> None:
-        self.query_one("#explorador", ExplorerPanel).cargar()
-
     def on_node_selected(self, event: NodeSelected) -> None:
         """Recibe la selección de un nodo del explorador."""
         data = event.data
@@ -413,7 +411,7 @@ class MorgensternTUI(App[None]):
         if data.proyecto:
             self.active_project = data.proyecto
         self._actualizar_status_bar()
-        self._cargar_chat_activo()
+        self.chat_manager._cargar_chat_activo()
         self._actualizar_panel_advertencias()
         if data.tipo in {"archivo", "version"} and data.ruta:
             self._mostrar_archivo(data.ruta)
@@ -467,110 +465,6 @@ class MorgensternTUI(App[None]):
     def _log(self, mensaje: str) -> None:  # type: ignore[override]
         log = self.query_one("#consola", RichLog)
         log.write(f"[{time.strftime('%H:%M:%S')}] {mensaje}")
-
-    def _chat(
-        self,
-        rol: str,
-        mensaje: str,
-        *,
-        timestamp: str | None = None,
-        guardar: bool = True,
-        pensamiento: str | None = None,
-    ) -> None:
-        ts = timestamp or time.strftime("%H:%M")
-        entrada: dict[str, Any] = {"rol": rol, "mensaje": mensaje, "timestamp": ts}
-        if pensamiento:
-            entrada["pensamiento"] = pensamiento
-        self.chat_history.append(entrada)
-        log = self.query_one("#chat-log", RichLog)
-        prefijo = f"[{ts}] "
-        if rol == "user":
-            log.write(f"[bold cyan]{prefijo}Tú:[/bold cyan] {mensaje}")
-        elif rol == "agente":
-            log.write(f"[bold green]{prefijo}Agente:[/bold green] {mensaje}")
-            if pensamiento:
-                self._mostrar_pensamiento_chat(pensamiento)
-        else:
-            log.write(f"[bold yellow]{prefijo}{rol}:[/bold yellow] {mensaje}")
-        if guardar:
-            self._guardar_chat_activo()
-
-    # ── Chat persistente por capítulo ────────────────────────
-    def _ruta_chat_persistente(self, sesion: str | None = None) -> Path | None:
-        """Devuelve la ruta de sesión de chat para el capítulo activo."""
-        nodo = self.active_node
-        if not nodo or not nodo.proyecto or not nodo.arco or not nodo.capitulo:
-            return None
-        sesion = sesion or self.chat_session
-        if sesion == "default":
-            return (
-                paths_mod.ROOT_DIR
-                / "proyectos"
-                / nodo.proyecto
-                / "arcos"
-                / nodo.arco
-                / "capitulos"
-                / nodo.capitulo
-                / ".agentes"
-                / "sesion_chat.json"
-            )
-        return (
-            paths_mod.ROOT_DIR
-            / "proyectos"
-            / nodo.proyecto
-            / "arcos"
-            / nodo.arco
-            / "capitulos"
-            / nodo.capitulo
-            / ".agentes"
-            / "chats"
-            / f"{sesion}.json"
-        )
-
-    def _cargar_chat_activo(self) -> None:
-        """Carga el historial de chat del capítulo activo si existe."""
-        self.chat_history.clear()
-        self.query_one("#chat-log", RichLog).clear()
-        ruta = self._ruta_chat_persistente()
-        if not ruta or not ruta.exists():
-            self._chat(
-                "system",
-                f"Sesión '{self.chat_session}' lista. Selecciona un capítulo y hazme una pregunta.",
-                guardar=False,
-            )
-            return
-        try:
-            data = json.loads(ruta.read_text(encoding="utf-8"))
-            if isinstance(data, list):
-                for entrada in data:
-                    self._chat(
-                        entrada.get("rol", "system"),
-                        entrada.get("mensaje", ""),
-                        timestamp=entrada.get("timestamp"),
-                        guardar=False,
-                        pensamiento=entrada.get("pensamiento"),
-                    )
-        except Exception as exc:
-            self._chat("system", f"No se pudo cargar el chat previo: {exc}", guardar=False)
-
-    def _guardar_chat_activo(self) -> None:
-        """Guarda el historial de chat del capítulo activo."""
-        ruta = self._ruta_chat_persistente()
-        if not ruta:
-            return
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            ruta.write_text(
-                json.dumps(self.chat_history, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        except Exception as exc:
-            self.notify(
-                f"No se pudo guardar el chat: {exc}",
-                title="Chat",
-                severity="warning",
-                timeout=4,
-            )
 
     # ── Barra de estado ──────────────────────────────────────
     def _actualizar_status_bar(self) -> None:
@@ -644,100 +538,14 @@ class MorgensternTUI(App[None]):
                 chat_input.attached_placeholder = None
             chat_input.value = ""
             if texto:
-                asyncio.create_task(self._enviar_chat(texto))
+                asyncio.create_task(self.chat_manager._enviar_chat(texto))
 
     def _procesar_comando(self, comando: str) -> None:
         if not comando.startswith("/"):
             # Fallback conversacional: cualquier texto sin / va al agente.
-            asyncio.create_task(self._enviar_chat(comando))
+            asyncio.create_task(self.chat_manager._enviar_chat(comando))
             return
         self._slash.dispatch(comando)
-
-    @staticmethod
-    def _walk_tree(nodo: TreeNode) -> list[TreeNode]:
-        """Recorre todos los nodos del árbol de forma recursiva."""
-        resultado = [nodo]
-        for hijo in nodo.children:
-            resultado.extend(MorgensternTUI._walk_tree(hijo))
-        return resultado
-
-    def _requiere_cap_chat(self) -> bool:
-        if not self.active_node or not self.active_node.capitulo:
-            self.notify(
-                "Selecciona un capítulo para gestionar sesiones de chat.",
-                title="Chat",
-                severity="warning",
-            )
-            return False
-        return True
-
-    def _chat_nuevo(self, args: list[str]) -> None:
-        if not args or not self._requiere_cap_chat():
-            return
-        nombre = args[0]
-        self.chat_session = nombre
-        self.chat_history.clear()
-        self.query_one("#chat-log", RichLog).clear()
-        self._chat("system", f"Sesión '{nombre}' iniciada.", guardar=True)
-        self._actualizar_status_bar()
-        self.notify(f"Sesión de chat '{nombre}' creada", title="Chat", timeout=4)
-
-    def _chat_listar(self, args: list[str]) -> None:
-        if not self._requiere_cap_chat():
-            return
-        ruta_default = self._ruta_chat_persistente("default")
-        ruta_dummy = self._ruta_chat_persistente("dummy")
-        if not ruta_default or not ruta_dummy:
-            return
-        ruta_dir = ruta_dummy.parent
-        sesiones: list[str] = []
-        if ruta_default.exists():
-            sesiones.append("default")
-        if ruta_dir.exists():
-            sesiones.extend(sorted(p.stem for p in ruta_dir.glob("*.json")))
-        if not sesiones:
-            self._log("[yellow]No hay sesiones de chat guardadas.[/yellow]")
-            return
-        self._log(f"[b]Sesiones de chat:[/b] {', '.join(sesiones)}")
-
-    def _chat_cargar(self, args: list[str]) -> None:
-        if not args or not self._requiere_cap_chat():
-            return
-        self.chat_session = args[0]
-        self._cargar_chat_activo()
-        self._actualizar_status_bar()
-        self.notify(f"Sesión '{self.chat_session}' cargada", title="Chat", timeout=4)
-
-    def _chat_borrar(self, args: list[str]) -> None:
-        if not args or not self._requiere_cap_chat():
-            return
-        nombre = args[0]
-        ruta = self._ruta_chat_persistente(nombre)
-        if ruta and ruta.exists():
-            ruta.unlink()
-            self.notify(f"Sesión '{nombre}' eliminada", title="Chat", timeout=4)
-            if self.chat_session == nombre:
-                self.chat_session = "default"
-                self._cargar_chat_activo()
-                self._actualizar_status_bar()
-        else:
-            self.notify(f"No existe la sesión '{nombre}'", title="Chat", severity="warning")
-
-    def _chat_renombrar(self, args: list[str]) -> None:
-        if len(args) < 2 or not self._requiere_cap_chat():
-            return
-        viejo, nuevo = args[0], args[1]
-        ruta_vieja = self._ruta_chat_persistente(viejo)
-        ruta_nueva = self._ruta_chat_persistente(nuevo)
-        if not ruta_vieja or not ruta_vieja.exists() or not ruta_nueva:
-            self.notify(f"No existe la sesión '{viejo}'", title="Chat", severity="warning")
-            return
-        ruta_nueva.parent.mkdir(parents=True, exist_ok=True)
-        ruta_vieja.rename(ruta_nueva)
-        if self.chat_session == viejo:
-            self.chat_session = nuevo
-            self._actualizar_status_bar()
-        self.notify(f"Sesión renombrada a '{nuevo}'", title="Chat", timeout=4)
 
     def _mostrar_todo_list(self) -> None:
         tabs = self.query_one(TabbedContent)
@@ -943,7 +751,7 @@ class MorgensternTUI(App[None]):
         try:
             ruta = bricks.init_proyecto(slug="demo", nombre="Proyecto de demostración")
             self.notify(f"Demo creado en {ruta}", title="Demo", timeout=4)
-            self.call_later(self._cargar_explorador)
+            self.call_later(self.explorer_manager._cargar_explorador)
         except Exception as exc:
             self.notify(
                 f"No se pudo crear el demo: {exc}",
@@ -951,189 +759,6 @@ class MorgensternTUI(App[None]):
                 severity="error",
                 timeout=6,
             )
-
-    # ── Chat con agente ──────────────────────────────────────
-    async def _enviar_chat(self, mensaje: str) -> None:
-        """Envía un mensaje al agente usando streaming por defecto."""
-        await self._enviar_chat_stream(mensaje)
-
-    async def _enviar_chat_stream(self, mensaje: str) -> None:
-        """Chat directo con streaming de tokens y separación de pensamiento."""
-        if not mensaje:
-            return
-        if not self.active_project:
-            self._chat(
-                "agente",
-                "Selecciona un proyecto en el explorador para chatear con el agente.",
-            )
-            return
-        if not self.llm_client:
-            self._chat(
-                "agente",
-                "El cliente LLM no está disponible. Configura LLM_PROVIDER=mock o una API key.",
-            )
-            return
-
-        self._chat("user", mensaje)
-        tabs = self.query_one(TabbedContent)
-        tabs.active = "chat-tab"
-
-        # Compactación de memoria si el historial es muy largo.
-        await self._compactar_memoria_si_necesario()
-
-        system = self._cargar_system_prompt()
-        contexto = await self._construir_contexto_chat(mensaje)
-        prompt = "\n\n".join([*contexto, f"Usuario: {mensaje}"])
-        prompt = self._context_shield.proteger_texto(prompt)
-
-        log = self.query_one("#chat-log", RichLog)
-        prefijo = f"[{self._ahora()}] [bold green]Agente:[/bold green] "
-        log.write(prefijo, shrink=True)
-        self._mostrar_progreso(True)
-
-        respuesta_completa = ""
-        pensamiento = ""
-        en_pensamiento = False
-        from rich.markup import escape
-        try:
-            async for token in self.llm_client.generate_stream(system, prompt):
-                if en_pensamiento:
-                    if "</think>" in token:
-                        parte_pensamiento, _, resto = token.partition("</think>")
-                        pensamiento += parte_pensamiento
-                        if parte_pensamiento:
-                            log.write(f"[dim]{escape(parte_pensamiento)}[/dim]", shrink=True)
-                        respuesta_completa += resto
-                        en_pensamiento = False
-                        if resto:
-                            log.write(resto, shrink=True)
-                    else:
-                        pensamiento += token
-                        log.write(f"[dim]{escape(token)}[/dim]", shrink=True)
-                else:
-                    if "<think>" in token:
-                        antes, _, resto = token.partition("<think>")
-                        respuesta_completa += antes
-                        if antes:
-                            log.write(antes, shrink=True)
-                        if "</think>" in resto:
-                            pensamiento_texto, _, despues = resto.partition("</think>")
-                            pensamiento += pensamiento_texto
-                            if pensamiento_texto:
-                                log.write(f"[dim]{escape(pensamiento_texto)}[/dim]", shrink=True)
-                            respuesta_completa += despues
-                            if despues:
-                                log.write(despues, shrink=True)
-                        else:
-                            en_pensamiento = True
-                            pensamiento += resto
-                            log.write(f"[dim]{escape(resto)}[/dim]", shrink=True)
-                    else:
-                        respuesta_completa += token
-                        log.write(token, shrink=True)
-
-            if en_pensamiento:
-                # Etiqueta <think> no cerrada: todo el buffer es razonamiento.
-                pensamiento = pensamiento.strip()
-
-            log.write("")
-            pensamiento_limpio = pensamiento.strip() or None
-            texto_limpio = respuesta_completa.strip()
-            if pensamiento_limpio:
-                self._mostrar_pensamiento_chat(pensamiento_limpio)
-            self.chat_history.append(
-                {
-                    "rol": "agente",
-                    "mensaje": texto_limpio,
-                    "pensamiento": pensamiento_limpio,
-                    "timestamp": self._ahora(),
-                }
-            )
-            self._guardar_chat_activo()
-        except BudgetExceededError as exc:
-            self._chat("system", f"🚨 Freno de emergencia: {exc}")
-            self.notify(str(exc), title="Budget Guard", severity="error", timeout=10)
-        except Exception as exc:
-            self._chat("agente", f"Error en streaming: {exc}")
-        finally:
-            self._mostrar_progreso(False)
-
-    def _mostrar_pensamiento_chat(self, pensamiento: str) -> None:
-        """Muestra el razonamiento del modelo en un acordeón plegable."""
-        try:
-            panel = self.query_one("#chat-panel", ChatPanel)
-            panel.mostrar_pensamiento(pensamiento)
-        except Exception as exc:
-            self._log(f"[yellow]No se pudo mostrar el pensamiento: {exc}[/yellow]")
-
-    def _ahora(self) -> str:
-        import time
-
-        return time.strftime("%H:%M")
-
-    def _guardar_costes_chat(self, cost: Any) -> None:
-        """Persiste los tokens consumidos por el chat en el dashboard."""
-        if not self.active_project or cost.tokens_total <= 0:
-            return
-        try:
-            dashboard = DashboardService(self.active_project)
-            dashboard.agregar_coste(
-                cost.tokens_entrada,
-                cost.tokens_salida,
-                cost.dinero_quemado_usd,
-            )
-        except Exception as exc:
-            self._log(f"[yellow]No se pudieron guardar costes: {exc}[/yellow]")
-
-    async def _compactar_memoria_si_necesario(self) -> None:
-        """Resume el historial de chat si supera el umbral de tokens."""
-        nodo = self.active_node
-        if not nodo or not nodo.arco or not nodo.capitulo:
-            return
-        compactor = MemoryCompactor(llm_client=self.llm_client)
-        if not compactor.necesita_compactar(self.chat_history):
-            return
-        try:
-            resultado = await compactor.compactar(
-                self.chat_history,
-                proyecto=nodo.proyecto or self.active_project or "",
-                arco=nodo.arco,
-                capitulo=nodo.capitulo,
-                sesion=self.chat_session,
-            )
-            self._chat(
-                "system",
-                f"Memoria compactada ({resultado.mensajes_resumidos} mensajes).",
-            )
-        except Exception as exc:
-            self._log(f"[yellow]No se pudo compactar memoria: {exc}[/yellow]")
-
-    async def _construir_contexto_chat(self, mensaje: str) -> list[str]:
-        """Devuelve líneas de contexto para el agente multi-step."""
-        lineas: list[str] = []
-        if self.active_project:
-            lineas.append(f"Proyecto activo: {self.active_project}")
-        if self.active_node:
-            lineas.append(f"Nodo activo: {self.active_node.tipo}")
-            if self.active_node.arco:
-                lineas.append(f"Arco: {self.active_node.arco}")
-            if self.active_node.capitulo:
-                lineas.append(f"Capítulo: {self.active_node.capitulo}")
-        lineas.append(f"Modo de vuelo: {self.state_machine.modo.name}")
-
-        # Recuperación de contexto relevante del proyecto.
-        try:
-            recuperador = ContextRetriever(proyecto=self.active_project or "")
-            recuperados = await recuperador.recuperar(mensaje, top_k=3)
-            if recuperados:
-                lineas.append("Documentos relevantes del proyecto:")
-                for doc in recuperados:
-                    lineas.append(f"- {doc.ruta} (score {doc.score})")
-                    lineas.append(f"  {doc.fragmento[:300].replace(chr(10), ' ')}")
-        except Exception as exc:
-            self._log(f"[yellow]Recuperación de contexto falló: {exc}[/yellow]")
-
-        return lineas
 
     # ── Progreso visual ──────────────────────────────────────
     def _mostrar_progreso(self, visible: bool) -> None:
@@ -1221,7 +846,7 @@ class MorgensternTUI(App[None]):
             servicio = ArtifactService(self.active_project)
             ruta = servicio.aplicar(task_id)
             self.notify(f"Aplicado: {ruta.name}", title="Artefacto", timeout=4)
-            self.call_later(self._cargar_explorador)
+            self.call_later(self.explorer_manager._cargar_explorador)
         except Exception as exc:
             self.notify(f"No se pudo aplicar: {exc}", title="Artefacto", severity="error")
 
@@ -1340,7 +965,7 @@ class MorgensternTUI(App[None]):
     async def _inyectar_cambios(self, proyecto: str, arco: str, capitulo: str) -> None:
         ruta = await tui_services.servicio_reescribir_capitulo(proyecto, arco, capitulo)
         self.notify(f"Cambios aplicados: {ruta.name}", title="Injector", timeout=4)
-        self.call_later(self._cargar_explorador)
+        self.call_later(self.explorer_manager._cargar_explorador)
 
 
 def main() -> None:

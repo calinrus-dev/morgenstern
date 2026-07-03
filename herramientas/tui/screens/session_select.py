@@ -105,8 +105,8 @@ class SessionSelectScreen(ModalScreen[str | None]):
         option_list = self.query_one("#session-list", OptionList)
         option_list.clear_options()
 
-        ruta_default = self.tui_app._ruta_chat_persistente("default")
-        ruta_dummy = self.tui_app._ruta_chat_persistente("dummy")
+        ruta_default = self.tui_app.chat_manager._ruta_chat_persistente("default")
+        ruta_dummy = self.tui_app.chat_manager._ruta_chat_persistente("dummy")
 
         self.sesiones = []
         if ruta_default and ruta_default.exists():
@@ -159,7 +159,7 @@ class SessionSelectScreen(ModalScreen[str | None]):
             )
             return
 
-        self.tui_app._chat_borrar([nombre])
+        self.tui_app.chat_manager._chat_borrar([nombre])
         self.cargar_sesiones()
 
     @on(Button.Pressed, "#btn-crear-session")
@@ -176,7 +176,7 @@ class SessionSelectScreen(ModalScreen[str | None]):
             )
             return
 
-        self.tui_app._chat_nuevo([nombre])
+        self.tui_app.chat_manager._chat_nuevo([nombre])
         inp.value = ""
         self.action_toggle_input()
         self.cargar_sesiones()

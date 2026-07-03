@@ -56,7 +56,7 @@ class TUICommandHandlers:
         try:
             ruta = tui_services.servicio_init_proyecto(slug=slug, nombre=nombre or slug)
             self.app.notify(f"Proyecto creado: {ruta.name}", title="Bricks", timeout=4)
-            self.app.call_later(self.app._cargar_explorador)
+            self.app.call_later(self.app.explorer_manager._cargar_explorador)
         except Exception as exc:
             self.app.notify(
                 f"Error creando proyecto: {exc}",
@@ -74,7 +74,7 @@ class TUICommandHandlers:
         try:
             ruta = tui_services.servicio_crear_arco(proyecto=proyecto, slug=slug, titulo=titulo)
             self.app.notify(f"Arco creado: {ruta.name}", title="Bricks", timeout=4)
-            self.app.call_later(self.app._cargar_explorador)
+            self.app.call_later(self.app.explorer_manager._cargar_explorador)
         except Exception as exc:
             self.app.notify(
                 f"Error creando arco: {exc}",
@@ -95,7 +95,7 @@ class TUICommandHandlers:
                 proyecto=proyecto, arco=arco, slug=slug, titulo=titulo
             )
             self.app.notify(f"Capítulo creado: {ruta.name}", title="Bricks", timeout=4)
-            self.app.call_later(self.app._cargar_explorador)
+            self.app.call_later(self.app.explorer_manager._cargar_explorador)
         except Exception as exc:
             self.app.notify(
                 f"Error creando capítulo: {exc}",
@@ -122,7 +122,7 @@ class TUICommandHandlers:
                 proyecto=proyecto, nombre=nombre, rol=rol
             )
             self.app.notify(f"Personaje creado: {ruta.name}", title="Bricks", timeout=4)
-            self.app.call_later(self.app._cargar_explorador)
+            self.app.call_later(self.app.explorer_manager._cargar_explorador)
         except Exception as exc:
             self.app.notify(
                 f"Error creando personaje: {exc}",
@@ -221,27 +221,27 @@ class TUICommandHandlers:
             return
         sub = args[0].lower()
         if sub in {"nuevo", "listar", "cargar", "borrar", "renombrar"}:
-            getattr(self.app, f"_chat_{sub}")(args[1:])
+            getattr(self.app.chat_manager, f"_chat_{sub}")(args[1:])
         else:
-            asyncio.create_task(self.app._enviar_chat(" ".join(args)))
+            asyncio.create_task(self.app.chat_manager._enviar_chat(" ".join(args)))
 
     def _cmd_stream(self, args: list[str]) -> None:
         """Chat con streaming de tokens."""
         if not args:
             self.app.notify("Uso: /stream <mensaje>", title="Stream", severity="warning")
             return
-        asyncio.create_task(self.app._enviar_chat_stream(" ".join(args)))
+        asyncio.create_task(self.app.chat_manager._enviar_chat_stream(" ".join(args)))
 
     def _cmd_sesiones(self, args: list[str]) -> None:
         """Abre el selector de sesiones de chat."""
         del args  # No se usan.
-        if not self.app._requiere_cap_chat():
+        if not self.app.chat_manager._requiere_cap_chat():
             return
 
         def _cargar_seleccionada(nombre_sesion: str | None) -> None:
             if nombre_sesion:
                 self.app.chat_session = nombre_sesion
-                self.app._cargar_chat_activo()
+                self.app.chat_manager._cargar_chat_activo()
                 self.app._actualizar_status_bar()
                 self.app.notify(f"Sesión '{nombre_sesion}' cargada", title="Chat", timeout=4)
 
@@ -271,18 +271,18 @@ class TUICommandHandlers:
     def _cmd_reload(self, args: list[str]) -> None:
         """Recarga el explorador de proyectos."""
         del args  # No se usan.
-        self.app._cargar_explorador()
+        self.app.explorer_manager._cargar_explorador()
 
     def _cmd_guardar(self, args: list[str]) -> None:
         """Fuerza el guardado del chat activo."""
         del args  # No se usan.
-        self.app._guardar_chat_activo()
+        self.app.chat_manager._guardar_chat_activo()
         self.app.notify("Chat guardado", title="Chat", timeout=3)
 
     def _cmd_compactar(self, args: list[str]) -> None:
         """Compacta manualmente la memoria del chat."""
         del args  # No se usan.
-        asyncio.create_task(self.app._compactar_memoria_si_necesario())
+        asyncio.create_task(self.app.chat_manager._compactar_memoria_si_necesario())
 
     def _cmd_limpiar_chat(self, args: list[str]) -> None:
         """Limpia el historial visible del chat."""
@@ -344,7 +344,7 @@ class TUICommandHandlers:
         patron = " ".join(args).lower()
         panel = self.app.query_one("#explorador", ExplorerPanel)
         tree = panel.query_one(Tree)
-        for nodo in self.app._walk_tree(tree.root):
+        for nodo in self.app.explorer_manager._walk_tree(tree.root):
             if patron in ExplorerPanel._label_str(nodo).lower():
                 nodo.expand()
                 tree.select_node(nodo)

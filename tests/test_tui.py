@@ -122,7 +122,7 @@ async def test_texto_sin_barra_va_al_agente(app_con_proyecto):
     async def fake_enviar(mensaje: str) -> None:
         llamadas.append(mensaje)
 
-    app._enviar_chat = fake_enviar
+    app.chat_manager._enviar_chat = fake_enviar
 
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -307,7 +307,7 @@ async def test_chat_crear_y_cargar_sesion(app_con_proyecto):
         await pilot.pause()
 
         assert app.chat_session == "brainstorm"
-        ruta_nueva = app._ruta_chat_persistente("brainstorm")
+        ruta_nueva = app.chat_manager._ruta_chat_persistente("brainstorm")
         assert ruta_nueva.exists()
 
         cmd_input.value = "/chat cargar default"

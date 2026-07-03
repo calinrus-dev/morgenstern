@@ -86,6 +86,59 @@ class MockTaskRegistry:
         pass
 
 
+class _MockChatManager:
+    """Mock de ChatManager que delega en MockApp."""
+
+    def __init__(self, app: MockApp) -> None:
+        self.app = app
+
+    def _chat_nuevo(self, args: list[str]) -> None:
+        self.app.subcomandos_chat["nuevo"] = args
+
+    def _chat_listar(self, args: list[str]) -> None:
+        self.app.subcomandos_chat["listar"] = args
+
+    def _chat_cargar(self, args: list[str]) -> None:
+        self.app.subcomandos_chat["cargar"] = args
+
+    def _chat_borrar(self, args: list[str]) -> None:
+        self.app.subcomandos_chat["borrar"] = args
+
+    def _chat_renombrar(self, args: list[str]) -> None:
+        self.app.subcomandos_chat["renombrar"] = args
+
+    def _requiere_cap_chat(self) -> bool:
+        return self.app._requiere_cap_chat()
+
+    def _cargar_chat_activo(self) -> None:
+        self.app._cargar_chat_activo()
+
+    def _guardar_chat_activo(self) -> None:
+        self.app._guardar_chat_activo()
+
+    async def _enviar_chat(self, mensaje: str) -> None:
+        await self.app._enviar_chat(mensaje)
+
+    async def _enviar_chat_stream(self, mensaje: str) -> None:
+        await self.app._enviar_chat_stream(mensaje)
+
+    async def _compactar_memoria_si_necesario(self) -> None:
+        await self.app._compactar_memoria_si_necesario()
+
+
+class _MockExplorerManager:
+    """Mock de ExplorerManager que delega en MockApp."""
+
+    def __init__(self, app: MockApp) -> None:
+        self.app = app
+
+    def _cargar_explorador(self) -> None:
+        self.app._cargar_explorador()
+
+    def _walk_tree(self, nodo: Any) -> list[Any]:
+        return self.app._walk_tree(nodo)
+
+
 class MockApp:
     """Mock completo de MorgensternTUI para testar handlers."""
 
@@ -125,6 +178,8 @@ class MockApp:
         self._widgets = self._build_widgets()
         # Delegación compatible con action_handlers introducido en app.py.
         self.action_handlers = self
+        self.chat_manager = _MockChatManager(self)
+        self.explorer_manager = _MockExplorerManager(self)
 
     def _build_widgets(self) -> dict[str, Any]:
         consola = SimpleNamespace(
