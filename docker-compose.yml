@@ -7,7 +7,7 @@ services:
     tty: true
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "morgen", "doctor", "--json"]
+      test: ["CMD", "morgen", "doctor", "--json", "--offline"]
       interval: 60s
       timeout: 15s
       start_period: 30s

@@ -288,7 +288,9 @@ async def _cmd_autopilot_all(args: argparse.Namespace) -> int:
 
 async def cmd_doctor(args: argparse.Namespace) -> int:
     """Ejecuta el diagnostico de dependencias y credenciales."""
-    resultados, exito = await doctor_mod.ejecutar_diagnostico()
+    resultados, exito = await doctor_mod.ejecutar_diagnostico(
+        comprobar_red=not getattr(args, "offline", False)
+    )
     if getattr(args, "json", False):
         import json
 
@@ -601,6 +603,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     doctor_parser = subparsers.add_parser("doctor", help="Diagnostico de dependencias y APIs.")
     doctor_parser.add_argument("--json", action="store_true", help="Imprime resultados en JSON.")
+    doctor_parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Omite llamadas a proveedores externos (recomendado para healthchecks).",
+    )
     doctor_parser.set_defaults(func=cmd_doctor)
 
     prueba_parser = subparsers.add_parser(

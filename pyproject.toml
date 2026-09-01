@@ -77,6 +77,15 @@ morgenstern = "herramientas.conversational_cli.main:main"
 where = ["."]
 include = ["herramientas*"]
 
+[tool.setuptools.package-data]
+herramientas = [
+    "bricks_templates/**/*.json",
+    "bricks_templates/**/*.md",
+    "bricks_templates/**/*.txt",
+    "cli_app/*.md",
+    "prompts/*.md",
+]
+
 [tool.setuptools.dynamic]
 version = {attr = "herramientas.__version__"}
 

@@ -64,6 +64,8 @@ morgen doctor
 ```
 
 > **Nota**: las APIs de otros proveedores que no estén configuradas (o que contengan placeholders como `xxxxx`, `your-key`, etc.) se muestran como `SKIP`, no como fallos críticos. Solo el proveedor activo (`LLM_PROVIDER`) puede marcar el diagnóstico como fallido.
+> Para comprobar únicamente dependencias y estado local, sin realizar llamadas
+> de red, usa `morgen doctor --offline`.
 
 ### Hooks de pre-commit
 

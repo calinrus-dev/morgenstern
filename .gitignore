@@ -83,3 +83,6 @@ Thumbs.db
 
 # Proyectos e IP privada del monorepo
 proyectos/
+
+# Sesiones/demo locales generadas durante pruebas manuales
+demo/

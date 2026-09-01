@@ -279,6 +279,18 @@ class TestDoctor:
         assert codigo == 1
         mock_imp.assert_called_once()
 
+    @pytest.mark.asyncio
+    async def test_doctor_offline_se_propaga_al_diagnostico(self) -> None:
+        args = SimpleNamespace(json=True, offline=True)
+        with patch(
+            "herramientas.cli.doctor_mod.ejecutar_diagnostico",
+            new=AsyncMock(return_value=([], True)),
+        ) as mock_diagnostico:
+            codigo = await cli_mod.cmd_doctor(args)
+
+        assert codigo == 0
+        mock_diagnostico.assert_awaited_once_with(comprobar_red=False)
+
 
 class TestPrueba:
     @pytest.mark.asyncio

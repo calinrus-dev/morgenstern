@@ -12,12 +12,8 @@ logs/
 cache/
 modelos/
 modelos/tts/
-proyectos/*/distribucion/
-proyectos/*/.agentes/memoria/
-proyectos/*/.agentes/staging/
-proyectos/*/.agentes/checkpoints/
-proyectos/*/.agentes/pending_diffs/
-proyectos/*/.git/
+# Los proyectos contienen IP privada y se montan como volumen en runtime.
+proyectos/
 demo/
 cache/
 logs/

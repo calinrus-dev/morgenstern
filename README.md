@@ -287,6 +287,10 @@ morgen doctor
 
 `morgen doctor` verifica sqlite-vec, FFmpeg/ffprobe (PATH o `bin/`), la escritura en `proyectos/`, locks huérfanos con PID muerto (solo los reporta, nunca los borra), la validez de `config_proyecto.md` de cada proyecto contra los `WORK_SCHEMAS`, la integridad de los manifiestos de distribución y el proveedor de LLM activo (`LLM_PROVIDER`). Las APIs de otros proveedores que no estén configuradas o tengan placeholders se muestran como `SKIP`, no como errores críticos.
 
+Para healthchecks y diagnósticos reproducibles sin depender de Internet, usa
+`morgen doctor --offline`. Este modo valida el motor local y omite todos los
+pings HTTP a proveedores.
+
 O realizar un test de integración completo del flujo con Kimi y los pipelines de renderizado:
 
 ```bash
@@ -298,7 +302,7 @@ morgen prueba
 Para un entorno aislado sin instalar dependencias locales:
 
 ```bash
-docker compose run --rm morgenstern doctor
+docker compose run --rm morgenstern doctor --offline
 docker compose run --rm morgenstern config
 ```
 
@@ -494,7 +498,6 @@ morgen init \
   --longitud "novela_larga"
 ```
 
-Tipos de obra soportados: `novela`, `cuento`, `manual`, `academico`, `ensayo`, `guion`.  
 Esquemas disponibles: `novela`, `saga`, `manual_tecnico`, `ensayo`, `divulgacion`, `libro_psicologia`, `libro_economia`.
 
 ### Crear estructura y personajes

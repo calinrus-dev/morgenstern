@@ -46,8 +46,17 @@ class CheckResult:
     mensaje: str
 
 
-async def ejecutar_diagnostico(root_dir: Path | None = None) -> tuple[list[CheckResult], bool]:
-    """Ejecuta todos los checks y devuelve resultados + flag de exito."""
+async def ejecutar_diagnostico(
+    root_dir: Path | None = None,
+    *,
+    comprobar_red: bool = True,
+) -> tuple[list[CheckResult], bool]:
+    """Ejecuta los checks y devuelve resultados junto al indicador de éxito.
+
+    ``comprobar_red=False`` omite todas las llamadas externas. Este modo está
+    pensado para healthchecks: la salud local del motor no debe depender de la
+    disponibilidad puntual de un proveedor LLM.
+    """
     resultados: list[CheckResult] = []
 
     resultados.append(_check_sqlite_vec())
@@ -57,7 +66,16 @@ async def ejecutar_diagnostico(root_dir: Path | None = None) -> tuple[list[Check
     resultados.extend(_check_config_proyectos(root_dir))
     resultados.extend(_check_manifiestos(root_dir))
     resultados.append(check_canon())
-    resultados.extend(await _check_proveedores_api())
+    if comprobar_red:
+        resultados.extend(await _check_proveedores_api())
+    else:
+        resultados.append(
+            CheckResult(
+                "api",
+                "SKIP",
+                "Comprobaciones remotas omitidas (modo offline).",
+            )
+        )
 
     exito = all(r.estado in {"OK", "SKIP", "WARN"} for r in resultados)
     return resultados, exito

@@ -21,6 +21,7 @@ PYTHON_MODULE_CASES: list[tuple[str, list[str]]] = [
     ("herramientas.audio_pipeline", ["--help"]),
     ("herramientas.video_pipeline", ["--help"]),
     ("herramientas.bricks", ["--help"]),
+    ("herramientas.conversational_cli.main", ["--help"]),
 ]
 
 
@@ -51,6 +52,7 @@ def test_python_module_help(module: str, extra_args: list[str]) -> None:
     )
     output = (result.stdout + result.stderr).lower()
     assert "usage:" in output, f"{module} no mostró mensaje de ayuda"
+    assert "runtimewarning" not in result.stderr.lower()
 
 
 @pytest.mark.smoke

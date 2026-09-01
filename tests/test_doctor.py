@@ -88,6 +88,21 @@ async def test_doctor_skips_api_sin_key(monkeypatch: pytest.MonkeyPatch):
         assert check.estado == "SKIP"
 
 
+@pytest.mark.asyncio
+async def test_doctor_offline_no_realiza_llamadas_de_red():
+    with patch.object(
+        doctor,
+        "_check_proveedores_api",
+        new=AsyncMock(side_effect=AssertionError("no debe consultar la red")),
+    ):
+        resultados, _ = await doctor.ejecutar_diagnostico(comprobar_red=False)
+
+    api = next((r for r in resultados if r.componente == "api"), None)
+    assert api is not None
+    assert api.estado == "SKIP"
+    assert "offline" in api.mensaje
+
+
 def _fake_raise_for_status() -> None:
     return None
 

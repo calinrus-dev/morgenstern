@@ -122,7 +122,7 @@ Nuevas convenciones de autoprotección del motor:
 ## Robustez y operación
 
 - **Locks por proyecto**: `TaskRegistry`, `StateMachine` y `ManifestManager` usan `filelock` sobre `.agentes/.morgenstern.lock` para evitar condiciones de carrera. Timeout configurable con `MORGENSTERN_LOCK_TIMEOUT_SECONDS` (default 10 s).
-- **Contenedores**: la imagen Docker incluye `HEALTHCHECK` basado en `morgen doctor --json`, usuario no-root y variables de entorno saneadas. `docker-compose.yml` añade `restart: unless-stopped` y healthcheck propio.
+- **Contenedores**: la imagen Docker incluye `HEALTHCHECK` local basado en `morgen doctor --json --offline`, usuario no-root y variables de entorno saneadas. `docker-compose.yml` añade `restart: unless-stopped` y healthcheck propio. Las APIs externas se comprueban fuera del healthcheck para que una caída del proveedor no vuelva insalubre el contenedor.
 - **CI/CD**: `.github/workflows/ci.yml` ejecuta lint, type check y tests en Python 3.11, 3.12 y 3.13, además de validar la build de Docker.
 - **Telemetría**: `TelemetryCollector` registra llamadas LLM, tareas, artefactos y duración de pipelines en `logs/telemetry.jsonl`. `/telemetry` muestra métricas en el legacy cli_app. Logs JSON activables con `MORGENSTERN_LOG_FORMAT=json`.
 
