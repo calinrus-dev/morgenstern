@@ -35,7 +35,7 @@ Nada en este repositorio es decorativo. Cada archivo debe justificar su existenc
 morgenstern/
 │
 ├── herramientas/                      # Motor global de la factoría (código real)
-│   ├── api_client.py                  # Cliente unificado de LLM (Kimi/OpenAI/Anthropic/Gemini/OpenRouter/DeepSeek/Ollama/vLLM/Mock)
+│   ├── providers/                     # Clientes unificados de LLM (Kimi/OpenAI/Anthropic/Gemini/OpenRouter/DeepSeek/Ollama/vLLM/Mock)
 │   ├── orquestador.py                 # Pool de workers asíncronos + observabilidad de costes
 │   ├── compilador.py                  # Markdown → EPUB con EbookLib
 │   ├── validadores.py                 # Escudo técnico: estructura, formato, EPUB y presupuesto
@@ -43,12 +43,12 @@ morgenstern/
 │   ├── video_pipeline.py              # Generación de clips promocionales con FFmpeg
 │   ├── client_injector.py             # Reescritura quirúrgica desde cambios_cliente.txt
 │   ├── bricks.py                      # Generador de proyectos, arcos, capítulos y personajes
-│   ├── cli.py                         # CLI headless: morgen build/export/autopilot/doctor/config/prueba
+│   ├── cli.py                         # CLI headless: morgen init/create/build/export/status/autopilot/doctor/config/prueba
 │   ├── doctor.py                      # Diagnóstico de dependencias, credenciales y sanity checks
 │   ├── setup_assistant.py             # Asistente interactivo de configuración inicial
 │   ├── config.py                      # Constantes y paths centralizados
 │   ├── paths.py                       # Resolución de rutas del monorepo
-│   ├── services/                      # Capa de servicios desacoplada de la TUI
+│   ├── services/                      # Capa de servicios desacoplada del CLI
 │   │   ├── agent_loop.py              # Bucle multi-step con tool calling emulado
 │   │   ├── artifact_service.py        # Staging de artefactos generados
 │   │   ├── autopilot_worker.py        # Ejecución automática de tareas aprobadas
@@ -68,15 +68,18 @@ morgenstern/
 │   │   ├── patch_agent.py             # Parches quirúrgicos ante rechazos
 │   │   ├── state_machine.py           # Máquina de estados del autopilot
 │   │   ├── task_registry.py           # Registro de tareas del planificador
-│   │   ├── tool_registry.py           # Jaula semántica de 6 palancas
+│   │   ├── tooling/                   # Jaula semántica de 6 palancas
 │   │   └── vector_store.py            # Backend vectorial sqlite-vec
-│   ├── tui/                           # Interfaz de terminal con Textual
-│   │   ├── app.py                     # Aplicación principal
-│   │   ├── command_provider.py        # Paleta de comandos /
-│   │   ├── screens/                   # Pantallas modales
-│   │   └── widgets/                   # Paneles reutilizables
-│   ├── tui_services.py                # Servicios llamados por la TUI
-│   ├── tui_tools.py                   # Fachada legacy de herramientas del agente
+│   ├── conversational_cli/            # TUI conversacional full-screen estilo Claude Code
+│   │   ├── main.py                    # Entry point `morgen-tui` / `morgenstern`
+│   │   ├── app.py                     # Aplicación full-screen con Textual (renderizado Rich)
+│   │   ├── agent_controller.py        # Orquesta AgentLoop y ToolRegistry
+│   │   ├── commands.py                # Comandos slash
+│   │   ├── renderer.py                # Renderizado profesional con Rich
+│   │   ├── session.py                 # Estado puro de sesión conversacional
+│   │   ├── message_store.py           # Modelo de mensajes y confirmaciones
+│   │   └── input_handler.py           # Autocompletado e historial de entrada
+│   ├── cli_app/                       # TUI legacy (preservado por compatibilidad)
 │   ├── utils/                         # Utilidades puras
 │   │   ├── hash_utils.py              # Hashes SHA-256 de contenidos
 │   │   └── validation.py              # Validadores de slugs y paths
@@ -152,12 +155,31 @@ morgenstern/
 
 ---
 
+## WorkSchema y modelo de slugs
+
+MORGENSTERN v13.3 no asume que toda obra sea una novela con `arcos/capitulos`. Cada proyecto define su **`WorkSchema`** (`novela`, `saga`, `manual_tecnico`, `ensayo`, `divulgacion`...) y el motor genera la jerarquía de carpetas a partir de él.
+
+- **Nivel hoja**: el contenedor más profundo del esquema. En una novela es el capítulo; en un manual técnico puede ser la sección dentro de un capítulo dentro de una parte.
+- **Slugs**: tupla de slugs (`tuple[str, ...]`) que identifica un nivel hoja desde la raíz del proyecto. Para una novela de dos niveles es `(arco, capitulo)`; para un manual de tres niveles es `(parte, capitulo, seccion)`.
+- **APIs internas**: `Task`, `Artifact`, `TaskRegistry`, `ArtifactService`, `MultiAgentAuditor`, `CanonGuard` y los locks trabajan con `slugs`. Los nombres `arco` y `capitulo` se mantienen como propiedades/alias de compatibilidad para novelas, pero el código de producción no debe depender de ellos.
+- **Rutas**: usa `herramientas.paths.ruta_nivel_hoja(proyecto, *slugs)` en lugar de construir rutas como `proyectos/X/arcos/Y/capitulos/Z`. Bricks y el CLI headless resuelven rutas automáticamente según el esquema activo.
+
+### Ejemplos de esquemas
+
+| Esquema       | Jerarquía de carpetas generada                                      | Slugs de ejemplo                |
+|---------------|----------------------------------------------------------------------|---------------------------------|
+| `novela`      | `arcos/<arco>/capitulos/<cap>/`                                      | `("001_acto_1", "001_inicio")`  |
+| `manual_tecnico` | `partes/<parte>/capitulos/<cap>/secciones/<sec>/`                 | `("001_intro", "002_instala", "001_requisitos")` |
+| `saga`        | `tomos/<tomo>/arcos/<arco>/capitulos/<cap>/`                         | `("001_tomo", "001_acto", "001_cap")` |
+
+---
+
 ## El Enjambre: Diagrama de Flujo
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │                              INPUT                                    │
-│  arcos/*/capitulos/*/borrador.md + cambios_cliente.txt + brief       │
+│  <niveles_hoja>/*/borrador.md + cambios_cliente.txt + brief          │
 └──────────────────────────────────┬───────────────────────────────────┘
                                    ▼
 ┌──────────────────────────────────────────────────────────────────────┐
@@ -196,12 +218,12 @@ morgenstern/
                                    ▼
 ┌──────────────────────────────────────────────────────────────────────┐
 │                         OUTPUT                                        │
-│  ├── arcos/<arco>/capitulos/<cap>/texto_v<N>.md                       │
-│  ├── arcos/<arco>/capitulos/<cap>/contexto_enviado_v<N>.md            │
-│  ├── arcos/<arco>/capitulos/<cap>/log_auditoria_narrativa_v<N>.md     │
-│  ├── arcos/<arco>/capitulos/<cap>/log_auditoria_formato_v<N>.md       │
-│  ├── arcos/<arco>/capitulos/<cap>/resumen_capitulo.md                 │
-│  ├── arcos/<arco>/resumen_arco.md                                     │
+│  ├── <nivel_hoja>/texto_v<N>.md                                       │
+│  ├── <nivel_hoja>/contexto_enviado_v<N>.md                            │
+│  ├── <nivel_hoja>/log_auditoria_narrativa_v<N>.md                     │
+│  ├── <nivel_hoja>/log_auditoria_formato_v<N>.md                       │
+│  ├── <nivel_hoja>/resumen_<nivel>.md                                  │
+│  ├── <contenedores_intermedios>/resumen_<contenedor>.md               │
 │  ├── tension/curva_maestra.md                                         │
 │  ├── distribucion/epub/*.epub                                         │
 │  ├── distribucion/audio/*.mp3 / *.wav                                 │
@@ -215,17 +237,26 @@ morgenstern/
 
 ### Opción A: instalación automática (recomendada)
 
-Ejecuta el script de un solo clic para tu sistema operativo. Creará el entorno virtual, instalará las dependencias, descargará FFmpeg si falta, configurará el hook de pre-commit, generará `.env` desde la plantilla y ejecutará el diagnóstico:
+Ejecuta el script de un solo clic para tu sistema operativo. Creará el entorno virtual, instalará las dependencias, descargará FFmpeg si falta, configurará el hook de pre-commit, generará `.env` desde la plantilla, ejecutará el diagnóstico y **registrará los comandos `morgen` y `morgenstern` de forma global** para usarlos desde cualquier carpeta.
 
-```bash
+```powershell
 # Windows
-setup.bat
+.\setup.bat
 
 # Linux / macOS
 ./setup.sh
 ```
 
 > **Nota**: `setup.sh` en macOS solo avisa para instalar FFmpeg vía `brew`; en Linux descarga una build estática automáticamente.
+>
+> **Sin reiniciar PowerShell**: `setup.bat` actualiza el PATH de la sesión actual, así que `morgen` y `morgenstern` funcionan en la misma ventana inmediatamente después de terminar.
+>
+> **Desde cualquier carpeta**: los wrappers cambian automáticamente al directorio del proyecto antes de ejecutar, por lo que `.env` y los paths relativos siempre son correctos.
+>
+> **Para saltar el "Pulsa Enter" final** (útil en scripts o CI):
+> ```powershell
+> .\setup.bat -NoWait
+> ```
 
 ### Opción B: instalación manual
 
@@ -254,6 +285,8 @@ También puedes diagnosticar dependencias y credenciales en cualquier momento:
 morgen doctor
 ```
 
+`morgen doctor` verifica sqlite-vec, FFmpeg/ffprobe (PATH o `bin/`), la escritura en `proyectos/`, locks huérfanos con PID muerto (solo los reporta, nunca los borra), la validez de `config_proyecto.md` de cada proyecto contra los `WORK_SCHEMAS`, la integridad de los manifiestos de distribución y el proveedor de LLM activo (`LLM_PROVIDER`). Las APIs de otros proveedores que no estén configuradas o tengan placeholders se muestran como `SKIP`, no como errores críticos.
+
 O realizar un test de integración completo del flujo con Kimi y los pipelines de renderizado:
 
 ```bash
@@ -271,13 +304,45 @@ docker compose run --rm morgenstern config
 
 ---
 
-## TUI — Terminal User Interface v13.0
+## Quickstart
 
-MORGENSTERN incluye una interfaz interactiva basada en Textual para explorar proyectos, leer capítulos, chatear con el agente literario y ejecutar los pipelines sin salir de la terminal.
+Flujo mínimo de principio a fin con el CLI headless (`morgen`):
 
-La v13.0 añade y consolida: **staging de artefactos**, **modos de vuelo** (manual/plan/auto), **tool calling emulado** con 6 palancas semánticas, **compactación de memoria**, **recuperación de contexto híbrida** (TF-IDF + embeddings + sqlite-vec), **streaming de tokens**, **dashboard de producción**, **fallback a LLM local** (Ollama/vLLM), **exportación integral** (EPUB + audio + vídeo), **caché incremental** por hash, **notificaciones de freno de emergencia** y **auditoría multi-agente** con panel de especialistas.
+```bash
+# 0. Diagnóstico del entorno
+morgen doctor
 
-### Lanzar la TUI
+# 1. Crear el proyecto
+morgen init --slug mi_obra --nombre "Mi Obra" --tipo-obra novela --esquema novela
+
+# 2. Crear arco y capítulo
+morgen create --proyecto mi_obra --tipo arco --slug genesis --titulo "El Génesis"
+morgen create --proyecto mi_obra --tipo capitulo --slug despertar --titulo "El Despertar" \
+  --padre 001_genesis
+
+# 3. Producir el capítulo en piloto automático (encola los niveles sin texto)
+morgen autopilot --proyecto mi_obra
+
+# 4. Exportar a EPUB
+morgen export --proyecto mi_obra --titulo "Mi Obra" --autor "Autor" --formato epub
+```
+
+Para el flujo interactivo (chat con el agente, confirmaciones visuales y autopilot
+conversacional), lanza la TUI:
+
+```bash
+morgenstern   # o su alias: morgen-tui
+```
+
+---
+
+## Interactive CLI v13.3 — Conversacional estilo Claude Code
+
+`morgenstern` es ahora una TUI conversacional full-screen construida con `Textual` (renderizado `Rich`): muestra el historial como un chat profesional, tarjetas de tool calls, confirmaciones visuales con diff y una barra de métricas por turno.
+
+Mantiene todas las capacidades del motor: **staging de artefactos**, **modos de vuelo** (manual/plan/auto/halted/waiting), **tool calling nativo y emulado** con la jaula semántica, **compactación de memoria**, **recuperación de contexto híbrida** (TF-IDF + embeddings + sqlite-vec), **dashboard de producción**, **fallback a LLM local** (Ollama/vLLM), **exportación integral** (EPUB + audio + vídeo), **caché incremental** por hash, **notificaciones de freno de emergencia** y **auditoría multi-agente**.
+
+### Lanzar la aplicación interactiva
 
 ```bash
 # Comando principal (recomendado)
@@ -287,39 +352,32 @@ morgenstern
 morgen-tui
 ```
 
-### Atajos de teclado
+### Layout y atajos
 
-| Tecla | Acción |
-|---|---|
-| `1` | Pestaña Explorador |
-| `2` | Pestaña Consola |
-| `3` | Pestaña Chat |
-| `/` | Abre la paleta de comandos (fuzzy finder) |
-| `q` | Salir |
-| `r` | Redactar capítulo activo |
-| `a` | Auditar capítulo activo |
-| `v` | Validar capítulo activo |
-| `b` | Compilar proyecto activo |
-| `i` | Inyectar cambios del cliente |
+- **Chat**: historial scrollable con burbujas de usuario (`Tú`) y agente (`MORGENSTERN`), mensajes de sistema y tarjetas de herramientas.
+- **Input**: prompt `>` con autocompletado fuzzy de comandos slash (`/`), historial persistente (flechas arriba/abajo) y entrada multilínea (`Shift+Enter`).
+- **Adjuntos**: incluye rutas con `@ruta/archivo.md` para pasar contexto al agente.
+- **Barra de métricas**: tokens de entrada/salida y coste estimado tras cada respuesta del agente.
+
+Cualquier texto que no empiece por `/` se envía directamente al agente de chat.
 
 ### Comandos slash
 
-Cualquier texto que no empiece por `/` se envía directamente al agente de chat. No necesitas memorizar comandos para preguntar.
-
-Pulsa `/` para abrir la **paleta de comandos**: navega con las flechas, escribe para filtrar fuzzy y pulsa `Enter` para ejecutar. Los comandos que admiten argumentos se insertan en el input con un espacio al final para que completes.
-
 | Comando | Descripción |
 |---|---|
-| `/help` | Muestra la ayuda completa en el visor. |
-| `/info` | Muestra versión, entorno y estado del sistema. |
-| `/clear` | Limpia la consola. |
-| `/prueba` | Ejecuta la prueba de integración y diagnóstico de Kimi. |
-| `/reload` | Recarga el explorador de proyectos. |
-| `/tema` | Alterna entre modo claro y oscuro. |
-| `/init [slug] [--nombre N]` | Crea un nuevo proyecto (interactivo si omites el slug). |
-| `/arco <p> <slug> <título>` | Crea un arco en un proyecto. |
-| `/capitulo <p> <a> <slug> <título>` | Crea un capítulo en un arco. |
-| `/personaje <p> <nombre> [--rol R]` | Crea un personaje. |
+| `/help` | Muestra la ayuda de comandos disponibles. |
+| `/exit` | Cierra la sesión. |
+| `/clear` | Limpia el historial visible. |
+| `/project [slug]` | Cambia de proyecto o lista los disponibles. |
+| `/status` | Resumen del proyecto/nodo activo. |
+| `/build` | Genera un borrador del nivel hoja activo. |
+| `/export [formato]` | Exporta el nodo activo o el proyecto completo. |
+| `/autopilot [objetivo]` | Planifica y/o ejecuta el piloto automático. |
+| `/accept` | Aplica la confirmación pendiente. |
+| `/deny` | Rechaza la confirmación pendiente. |
+| `/tools` | Lista las herramientas del agente. |
+| `/model prov mod` | Cambia proveedor y modelo LLM. |
+| `/save` | Guarda el historial de chat persistente. |
 | `/redactar` | Orquesta el capítulo activo. |
 | `/auditar` | Audita el capítulo activo. |
 | `/validar` | Valida el capítulo activo. |
@@ -348,7 +406,11 @@ Pulsa `/` para abrir la **paleta de comandos**: navega con las flechas, escribe 
 | `/revert <task_id>` | Deshace la aplicación de un artefacto generando una nueva versión. |
 | `/plan [descripción]` | Activa modo planificador con tareas del proyecto. |
 | `/auto` | Ejecuta tareas aprobadas en piloto automático. |
-| `/stop` | Detiene el piloto automático. |
+| `/autopilot <objetivo>` | Planifica y ejecuta un objetivo de producción completo. |
+| `/autopilot_continue` | Reanuda un piloto automático interrumpido. |
+| `/autopilot_status` | Muestra el estado del piloto automático. |
+| `/autopilot_stop` | Detiene el piloto automático. |
+| `/stop` | Alias para detener el piloto automático. |
 | `/status` | Muestra el cuadro de mandos del proyecto activo. |
 | `/costes` | Muestra tokens e iteraciones consumidas por el LLM. |
 | `/dashboard` | Abre el dashboard de producción y métricas. |
@@ -367,7 +429,7 @@ El system prompt del agente de chat se resuelve en este orden:
 3. Fallback a `agente_tui.md` (legacy)
 4. Fallback interno
 
-Desde la TUI puedes editarlo en caliente con `/system`, que abre un editor modal. Escribe el prompt, pulsa **Guardar** y se persistirá en el proyecto (o global si no hay proyecto activo).
+Desde el bucle interactivo puedes editarlo en caliente con `/system`. Pega el nuevo prompt y pulsa `Ctrl+D` (`Ctrl+Z` en Windows) para guardar. Se persistirá en el proyecto (o global si no hay proyecto activo).
 
 ### Jaula semántica del agente
 
@@ -375,10 +437,10 @@ El agente v2 dispone de 6 palancas controladas:
 
 - `read(ruta)` — lectura restringida a archivos del proyecto.
 - `edit_staging(task_id, contenido)` — escritura obligatoriamente en staging.
-- `audit(proyecto, arco, capitulo)` — validación + estado estructurado.
+- `audit(proyecto, slugs)` — validación + estado estructurado de un nivel hoja.
 - `plan(accion, parametros)` — manipulación del registro de tareas.
 - `search_lore(consulta, top_k)` — recuperación RAG semántica del lore y mundo.
-- `compile_verify(arco, capitulo)` — compilación de prueba a EPUB asíncrona para verificación técnica.
+- `compile_verify(slugs)` — compilación de prueba a EPUB asíncrona para verificación técnica.
 
 Para invocar una herramienta, el modelo responde exactamente:
 
@@ -413,7 +475,57 @@ Por defecto (`MORGENSTERN_USE_SQLITE_VEC=true`), los embeddings se almacenan en 
 
 ## CLI headless (`morgen`)
 
-Para CI/CD y automatización, MORGENSTERN expone el comando `morgen` con subcomandos headless que no requieren interfaz interactiva.
+Para CI/CD y automatización, MORGENSTERN expone el comando `morgen` con subcomandos headless que no requieren interfaz interactiva. El CLI respeta el **esquema estructural** de cada proyecto (novela, saga, manual técnico, ensayo...), por lo que `init` y `create` adaptan automáticamente las carpetas y plantillas.
+
+### Crear un nuevo proyecto
+
+```bash
+morgen init \
+  --slug mi_nueva_ip \
+  --nombre "Título de la Obra" \
+  --tipo-obra novela \
+  --esquema novela \
+  --genero fantasia \
+  --subgenero "fantasia_epica" \
+  --tono epico \
+  --estilo "tercera_persona_cercana" \
+  --pov "tercera_persona" \
+  --publico "adulto_joven" \
+  --longitud "novela_larga"
+```
+
+Tipos de obra soportados: `novela`, `cuento`, `manual`, `academico`, `ensayo`, `guion`.  
+Esquemas disponibles: `novela`, `saga`, `manual_tecnico`, `ensayo`, `divulgacion`, `libro_psicologia`, `libro_economia`.
+
+### Crear estructura y personajes
+
+Crea un contenedor del esquema activo (`tomo`, `parte`, `arco`, `capitulo`, `seccion`) o un personaje. Usa `--padre` repetible para niveles anidados:
+
+```bash
+# Novela: arco y capítulo
+morgen create --proyecto mi_nueva_ip --tipo arco --slug genesis --titulo "El Génesis"
+morgen create --proyecto mi_nueva_ip --tipo capitulo --slug despertar --titulo "El Despertar" \
+  --padre 001_genesis
+
+# Manual técnico: parte, capítulo y sección
+morgen create --proyecto mi_manual --tipo parte --slug introduccion --titulo "Introducción"
+morgen create --proyecto mi_manual --tipo capitulo --slug presentacion --titulo "Presentación" \
+  --padre 001_introduccion
+morgen create --proyecto mi_manual --tipo seccion --slug objetivos --titulo "Objetivos" \
+  --padre 001_introduccion --padre 001_presentacion
+
+# Personaje
+morgen create --proyecto mi_nueva_ip --tipo personaje --slug vlad_tenebris --titulo "Vlad Tenebris" \
+  --rol protagonista
+```
+
+### Estado del proyecto
+
+```bash
+morgen status --proyecto mi_nueva_ip
+```
+
+Muestra el esquema activo, el dominio, la cadena de niveles y los contenedores raíz existentes.
 
 ### Generar un borrador
 
@@ -434,6 +546,35 @@ morgen export \
   --formato epub,audio,video
 ```
 
+Exportación parcial de un subárbol (solo EPUB) usando `slugs`:
+
+```bash
+morgen export \
+  --proyecto mi_nueva_ip \
+  --titulo "Título de la Obra" \
+  --autor "Nombre del Autor" \
+  --formato epub \
+  --slugs 001_genesis 001_despertar
+```
+
+Exportación con metadatos EPUB ricos y validación previa omitida:
+
+```bash
+morgen export \
+  --proyecto mi_nueva_ip \
+  --titulo "Título de la Obra" \
+  --autor "Nombre del Autor" \
+  --descripcion "Sinopsis de la obra" \
+  --serie "Saga Morgenstern" \
+  --numero-tomo 1 \
+  --editorial "Morgenstern Press" \
+  --isbn "978-3-16-148410-0" \
+  --derechos "© 2026 Morgenstern" \
+  --fecha-publicacion 2026-07-08 \
+  --formato epub \
+  --skip-validacion
+```
+
 ### Piloto automático headless
 
 ```bash
@@ -443,7 +584,22 @@ morgen autopilot \
   --max-intentos 3
 ```
 
+---
+
+## Acabado profesional y validación de entregables (Fase 5)
+
+Antes de que un producto salga del taller, el motor aplica un acabado profesional automatizado:
+
+- **Normalización tipográfica** (`herramientas/typo_fixer.py`): comillas latinas `«»`, elipsis `…`, em-dashes `—` y espacios irregulares. Activa en generación de borradores con `MORGENSTERN_AUTO_TYPO_FIX=true`.
+- **Mastering de audio** (`herramientas/audio_mastering.py`): cada capítulo WAV pasa por `loudnorm` (-16 LUFS) y fades. Deshabilita con `TTS_SKIP_MASTERING=true`.
+- **Metadatos EPUB ricos**: título, autor, descripción, serie, número de tomo, editorial, ISBN, derechos y fecha de publicación. Se leen de CLI, variables `MORGENSTERN_EPUB_*` o `proyectos/<slug>/.agentes/config_export.json`.
+- **TOC jerárquico**: el EPUB genera secciones por arco con sus capítulos como ítems.
+- **Validación previa**: `DeliveryPipeline` ejecuta `CanonGuard` y `MultiAgentAuditor` antes de exportar cuando están activados. Fallos críticos abortan la exportación salvo `--skip-validacion`.
+- **Subtítulos SRT**: `PipelineVideo` genera un `.srt` aproximado junto al MP4.
+
 ## Comandos CLI
+
+Para automatización y CI/CD se recomienda el CLI headless (`morgen init/create/build/export/status/autopilot`). Los ejemplos de esta sección usan directamente el módulo `herramientas.bricks` para casos en los que se quiera invocar la utilidad sin el entry point principal.
 
 ### Crear un nuevo proyecto con Bricks
 
@@ -619,7 +775,7 @@ cp .env.example .env
 
 ```env
 LLM_PROVIDER=kimi
-KIMI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+KIMI_API_KEY=sk-<tu-clave-kimi>
 LLM_MODEL=kimi-k2.5
 ```
 
@@ -639,7 +795,7 @@ LLM_MODEL=kimi-k2.5
   --capitulo 001_despertar
 ```
 
-## Variables de entorno adicionales de v13.0
+## Variables de entorno adicionales de v13.3
 
 ```env
 # Presupuesto diario de LLM en USD (0.0 para bloquear todo gasto, vacío para ilimitado)
@@ -689,6 +845,16 @@ MORGENSTERN_USE_PATCH_AGENT=true
 
 # Semantic Canon Guard: pre-auditoría canónica offline en autopilot y doctor
 MORGENSTERN_USE_CANON_GUARD=true
+
+# Normalización tipográfica automática en generación de borradores
+MORGENSTERN_AUTO_TYPO_FIX=true
+
+# Mastering de audio (loudnorm + fades); desactivar para renderizado rápido
+TTS_SKIP_MASTERING=false
+
+# Metadatos EPUB por defecto (sobrescribibles por CLI o config_export.json)
+MORGENSTERN_EPUB_EDITORIAL=Morgenstern Press
+MORGENSTERN_EPUB_DERECHOS=© 2026 Morgenstern
 ```
 
 ### Context Shield
@@ -737,8 +903,8 @@ Cada proyecto nuevo se inicializa como repositorio Git local. Antes de aplicar a
 - **EPUB**: `EbookLib`
 - **Audio local**: `F5-TTS` (calidad premium) / `Kokoro-82M` (rendimiento) / `Coqui TTS` (fallback)
 - **Vídeo**: `FFmpeg` invocado por subprocesos Python
-- **TUI**: `textual`
-- **CLI**: `argparse` (`morgen`, `morgenstern`, etc.)
+- **CLI interactivo**: `textual` + `rich`
+- **CLI headless**: `typer` (`morgen`, `morgenstern`, etc.)
 - **Configuración**: variables de entorno vía `.env`
 - **Calidad de código**: hook de pre-commit con `ruff` y `pytest`.
 - **Caché incremental**: hashes SHA-256 para audio, vídeo y EPUB vía `ManifestManager`.
@@ -746,3 +912,18 @@ Cada proyecto nuevo se inicializa como repositorio Git local. Antes de aplicar a
 - **Tests**: `pytest` + `pytest-asyncio`; tests de integración opt-in bajo `tests/integration/`.
 - **Lint**: `ruff`
 - **Type checking**: `mypy`
+
+---
+
+## Checklist de Producción
+
+Antes de declarar el motor listo para desplegar o entregar, ejecuta:
+
+```bash
+morgen doctor --json
+pytest tests -q
+ruff check herramientas tests
+mypy herramientas --ignore-missing-imports --python-version 3.12
+```
+
+Todos los checks deben terminar sin errores.

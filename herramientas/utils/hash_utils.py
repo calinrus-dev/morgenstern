@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
+from typing import Any
 
 
 def hash_contenido(texto: str) -> str:
@@ -19,6 +21,57 @@ def hash_archivo(ruta: Path) -> str:
         for bloque in iter(lambda: f.read(8192), b""):
             sha256.update(bloque)
     return sha256.hexdigest()
+
+
+class SourceHasher:
+    """Construye hashes SHA-256 agregando múltiples fuentes de cambio.
+
+    Permite incluir en la huella de caché el contenido de archivos, cadenas,
+    diccionarios de configuración y versiones de librerías, de modo que un
+    cambio en cualquiera de ellos invalide la caché incremental.
+    """
+
+    def __init__(self) -> None:
+        self._sha = hashlib.sha256()
+
+    def update_text(self, text: str) -> SourceHasher:
+        """Incorpora una cadena de texto al hash."""
+        self._sha.update(text.encode("utf-8"))
+        return self
+
+    def update_file(self, ruta: Path | None) -> SourceHasher:
+        """Incorpora el contenido binario de un archivo si existe."""
+        if ruta and ruta.exists():
+            with ruta.open("rb") as f:
+                for bloque in iter(lambda: f.read(8192), b""):
+                    self._sha.update(bloque)
+        return self
+
+    def update_dict(self, data: dict[str, Any]) -> SourceHasher:
+        """Incorpora un diccionario serializado de forma estable."""
+        self._sha.update(
+            json.dumps(data, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        )
+        return self
+
+    @staticmethod
+    def _version_modulo(nombre: str) -> str | None:
+        try:
+            mod = __import__(nombre)
+        except ImportError:
+            return None
+        return getattr(mod, "__version__", None)
+
+    def update_module_version(self, nombre: str) -> SourceHasher:
+        """Incorpora la versión de un módulo si está disponible."""
+        version = self._version_modulo(nombre)
+        if version is not None:
+            self.update_text(f"{nombre}=={version}")
+        return self
+
+    def hexdigest(self) -> str:
+        """Devuelve el hash SHA-256 resultante."""
+        return self._sha.hexdigest()
 
 
 def main() -> None:

@@ -42,8 +42,8 @@ def test_estado_proyecto(tmp_proyecto):
 
 def test_estado_proyecto_con_tareas(tmp_proyecto):
     registry = TaskRegistry()
-    registry.agregar(tmp_proyecto, "acto_1", "01", "escritura", "x")
-    registry.agregar(tmp_proyecto, "acto_1", "02", "escritura", "x")
+    registry.agregar(tmp_proyecto, "acto_1", "01", modo="escritura", descripcion="x")
+    registry.agregar(tmp_proyecto, "acto_1", "02", modo="escritura", descripcion="x")
     registry.aprobar(list(registry.tareas.keys())[0])
     dashboard = DashboardService(tmp_proyecto, task_registry=registry)
     estado = dashboard.estado_proyecto()
@@ -105,3 +105,22 @@ def test_registrar_y_agregar_metricas(tmp_proyecto, tmp_path):
     productividad = dashboard.resumen_productividad()
     assert productividad["llamadas_llm"] == 2
     assert productividad["coste_total_usd"] == pytest.approx(0.03)
+
+
+def test_costes_json_corrupto_se_reinicia(tmp_proyecto, caplog):
+    """Un costes.json corrupto no lanza error: se reinicia el snapshot vacío."""
+    dashboard = DashboardService(tmp_proyecto)
+    dashboard.agregar_coste(100, 50, 0.001)
+    ruta_costes = dashboard._ruta_costes
+    assert ruta_costes.exists()
+    ruta_costes.write_text("{no es json", encoding="utf-8")
+
+    snapshot = DashboardService(tmp_proyecto).resumen_costes()
+
+    assert snapshot.tokens_entrada == 0
+    assert snapshot.iteraciones == 0
+    assert any("corrupto" in rec.message for rec in caplog.records)
+
+    # El servicio sigue operativo tras la corrupción.
+    snapshot2 = DashboardService(tmp_proyecto).agregar_coste(10, 5, 0.0001)
+    assert snapshot2.tokens_entrada == 10

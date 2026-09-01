@@ -17,8 +17,9 @@ from typing import Any
 from unittest.mock import patch
 
 from herramientas import config
-from herramientas.api_client import crear_cliente_llm
+from herramientas import paths as paths_mod
 from herramientas.bricks import crear_arco, crear_capitulo, crear_personaje, init_proyecto
+from herramientas.providers import crear_cliente_llm
 from herramientas.services.delivery_pipeline import DeliveryPipeline
 from herramientas.validadores import ValidadorMorgenstern
 from herramientas.video_pipeline import PipelineVideo
@@ -55,30 +56,29 @@ async def ejecutar_demo_completo(on_log_fn: Callable[[str], None]) -> tuple[bool
         # 2. Fase IA (Kimi/LLM Client)
         on_log_fn("[FASE 2/5] Solicitando generación ultra-corta a Kimi...")
         client = crear_cliente_llm()
-        modelo = getattr(client, "model", "desconocido")
-        on_log_fn(f"   Modelo activo: {modelo} (Proveedor: {client.proveedor})")
+        try:
+            modelo = getattr(client, "model", "desconocido")
+            on_log_fn(f"   Modelo activo: {modelo} (Proveedor: {client.proveedor})")
 
-        system_prompt = "You are a novelist for MORGENSTERN. Write in Spanish."
-        user_prompt = (
-            "Escribe exactamente una línea corta de narración y una frase de diálogo "
-            "corta de Elena. Usa raya em-dash (—) para el diálogo "
-            "(ej: —Hola —dijo ella). Máximo 15 palabras."
-        )
+            system_prompt = "You are a novelist for MORGENSTERN. Write in Spanish."
+            user_prompt = (
+                "Escribe exactamente una línea corta de narración y una frase de diálogo "
+                "corta de Elena. Usa raya em-dash (—) para el diálogo "
+                "(ej: —Hola —dijo ella). Máximo 15 palabras."
+            )
 
-        res = await client.generate(system_prompt=system_prompt, user_prompt=user_prompt)
+            res = await client.generate(system_prompt=system_prompt, user_prompt=user_prompt)
+        finally:
+            await client.aclose()
         texto = res.texto.strip()
         on_log_fn(
             f"[OK] Respuesta recibida de Kimi ({res.tokens_entrada} in / {res.tokens_salida} out):"
         )
         on_log_fn(f"   \"{texto}\"")
 
-        # Guardar a archivo
+        # Guardar a archivo según el WorkSchema activo del proyecto
         ruta_cap = (
-            ruta_proyecto
-            / "arcos"
-            / "001_arco_prueba"
-            / "capitulos"
-            / "001_capitulo_prueba"
+            paths_mod.ruta_nivel_hoja(proyecto, "001_arco_prueba", "001_capitulo_prueba")
             / "texto_v001.md"
         )
         ruta_cap.parent.mkdir(parents=True, exist_ok=True)
@@ -87,7 +87,7 @@ async def ejecutar_demo_completo(on_log_fn: Callable[[str], None]) -> tuple[bool
         # 3. Fase Validación (Escudo Técnico)
         on_log_fn("[FASE 3/5] Validando formato tipográfico...")
         validador = ValidadorMorgenstern()
-        formato_ok = validador.validar_formato_tipografico(ruta_cap)
+        formato_ok, _ = validador.validar_formato_tipografico(ruta_cap)
         if not formato_ok:
             on_log_fn(
                 "[WARN] Advertencia: El formato tipográfico no cumple al 100% "

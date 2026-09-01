@@ -59,3 +59,34 @@ def test_escribir_env_mantiene_comentarios(tmp_path):
     contenido = env.read_text(encoding="utf-8")
     assert "# comentario" in contenido
     assert "FOO=baz" in contenido
+
+
+def test_instalar_globalmente_resuelve_contra_root_sin_shell(monkeypatch, tmp_path):
+    """El instalador se resuelve contra la raíz del repo y no usa shell=True."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(setup_assistant.platform, "system", lambda: "Windows")
+    script = tmp_path / "install_global.cmd"
+    script.write_text("@echo off\n", encoding="utf-8")
+    monkeypatch.setenv("MORGENSTERN_ROOT", str(tmp_path))
+
+    llamadas = {}
+
+    def fake_run(cmd, check=False, **kwargs):
+        llamadas["cmd"] = cmd
+        llamadas["kwargs"] = kwargs
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(setup_assistant.subprocess, "run", fake_run)
+
+    assert setup_assistant.instalar_globalmente() is True
+    assert llamadas["cmd"][:2] == ["cmd", "/c"]
+    assert llamadas["cmd"][2] == str(script.resolve())
+    assert not llamadas["kwargs"].get("shell", False)
+
+
+def test_instalar_globalmente_sin_script_devuelve_false(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(setup_assistant.platform, "system", lambda: "Windows")
+    monkeypatch.setenv("MORGENSTERN_ROOT", str(tmp_path))
+    assert setup_assistant.instalar_globalmente() is False
+    assert "No se encontró install_global.cmd" in capsys.readouterr().out

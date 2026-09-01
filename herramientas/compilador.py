@@ -8,13 +8,19 @@ usando EbookLib. Inyecta CSS, metadatos, portada e índice.
 from __future__ import annotations
 
 import argparse
-import hashlib
+import json
+import logging
+import os
 import re
 from pathlib import Path
 from typing import Any
 
 from herramientas import config
+from herramientas import paths as paths_mod
+from herramientas.typo_fixer import normalizar_texto
+from herramientas.utils.hash_utils import SourceHasher
 
+logger = logging.getLogger("morgenstern.compilador")
 ROOT_DIR = config.ROOT_DIR
 
 CSS_DEFAULT = """
@@ -62,6 +68,15 @@ class CompiladorEPUB:
         portada: Path | None = None,
         arco: str | None = None,
         capitulo: str | None = None,
+        slugs: tuple[str, ...] | None = None,
+        descripcion: str | None = None,
+        serie: str | None = None,
+        numero_tomo: str | None = None,
+        editorial: str | None = None,
+        isbn: str | None = None,
+        derechos: str | None = None,
+        fecha_publicacion: str | None = None,
+        aplicar_typo_fix: bool = True,
     ):
         self.proyecto = proyecto
         self.titulo = titulo
@@ -71,7 +86,52 @@ class CompiladorEPUB:
         self.portada = portada
         self.arco = arco
         self.capitulo = capitulo
+        self.slugs = slugs or ()
         self.ruta_proyecto = ROOT_DIR / "proyectos" / proyecto
+        self.aplicar_typo_fix = aplicar_typo_fix
+
+        config_export = self._cargar_config_export()
+        self.descripcion = (
+            descripcion
+            or config_export.get("descripcion")
+            or os.getenv("MORGENSTERN_EPUB_DESCRIPCION")
+        )
+        self.serie = (
+            serie or config_export.get("serie") or os.getenv("MORGENSTERN_EPUB_SERIE")
+        )
+        self.numero_tomo = (
+            numero_tomo
+            or config_export.get("numero_tomo")
+            or os.getenv("MORGENSTERN_EPUB_NUMERO_TOMO")
+        )
+        self.editorial = (
+            editorial
+            or config_export.get("editorial")
+            or os.getenv("MORGENSTERN_EPUB_EDITORIAL")
+        )
+        self.isbn = isbn or config_export.get("isbn") or os.getenv("MORGENSTERN_EPUB_ISBN")
+        self.derechos = (
+            derechos
+            or config_export.get("derechos")
+            or os.getenv("MORGENSTERN_EPUB_DERECHOS")
+        )
+        self.fecha_publicacion = (
+            fecha_publicacion
+            or config_export.get("fecha_publicacion")
+            or os.getenv("MORGENSTERN_EPUB_FECHA_PUBLICACION")
+        )
+
+    def _cargar_config_export(self) -> dict[str, Any]:
+        """Lee metadatos de exportación desde la configuración del proyecto."""
+        ruta = self.ruta_proyecto / ".agentes" / "config_export.json"
+        if ruta.exists():
+            try:
+                data = json.loads(ruta.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except (json.JSONDecodeError, OSError):
+                pass
+        return {}
 
     @staticmethod
     def _coincide(nombre: str, filtro: str) -> bool:
@@ -84,49 +144,110 @@ class CompiladorEPUB:
             return True
         return f"_{filtro}" in nombre and nombre.endswith(f"_{filtro}")
 
-    def _listar_capitulos(self) -> list[Path]:
-        ruta_arcos = self.ruta_proyecto / "arcos"
-        if not ruta_arcos.exists():
-            raise FileNotFoundError(f"No existe la carpeta de arcos: {ruta_arcos}")
-
-        capitulos: list[Path] = []
-        arcos = sorted(ruta_arcos.iterdir(), key=lambda p: p.name)
-        for arco in arcos:
-            if not arco.is_dir():
-                continue
-            if self.arco is not None and not self._coincide(arco.name, self.arco):
-                continue
-            ruta_capitulos = arco / "capitulos"
-            if not ruta_capitulos.exists():
-                continue
-            for carpeta in sorted(ruta_capitulos.iterdir(), key=lambda p: p.name):
-                if not carpeta.is_dir():
-                    continue
-                if self.capitulo is not None and not self._coincide(
-                    carpeta.name, self.capitulo
-                ):
-                    continue
-                # Tomar la versión más reciente de texto_v<ns>.md
-                versiones = sorted(carpeta.glob("texto_v*.md"), reverse=True)
-                if versiones:
-                    capitulos.append(versiones[0])
-
-        return capitulos
-
-    def hash_capitulos(self) -> str:
-        """Devuelve un hash agregado del contenido de todos los capítulos."""
-        capitulos = self._listar_capitulos()
-        sha = hashlib.sha256()
-        for ruta in capitulos:
-            sha.update(ruta.read_bytes())
-        return sha.hexdigest()
+    @staticmethod
+    def _slugs_coinciden(slugs: tuple[str, ...], filtro: tuple[str, ...]) -> bool:
+        """Comprueba si los slugs de un nivel coinciden con un filtro parcial."""
+        if len(filtro) > len(slugs):
+            return False
+        return all(
+            CompiladorEPUB._coincide(slugs[i], filtro[i]) for i in range(len(filtro))
+        )
 
     @staticmethod
-    def _markdown_a_html(markdown_text: str) -> str:
+    def _limpiar_prefijo_numerico(nombre: str) -> str:
+        """Convierte '001_nombre_arco' en 'Nombre arco'."""
+        partes = nombre.split("_", 1)
+        if len(partes) == 2 and partes[0].isdigit():
+            return partes[1].replace("_", " ").title()
+        return nombre.replace("_", " ").title()
+
+    def _listar_capitulos(self) -> list[Path]:
+        return [
+            cap
+            for caps in self._listar_capitulos_por_arco().values()
+            for cap in caps
+        ]
+
+    def _listar_capitulos_por_arco(self) -> dict[str, list[Path]]:
+        """Lista los niveles hoja agrupados por su contenedor padre.
+
+        Mantiene el nombre legacy "arco" por compatibilidad, pero en esquemas
+        no novela el agrupador es el slug del nivel inmediatamente superior a
+        la hoja (parte, capítulo, etc.).
+        """
+        capitulos_por_arco: dict[str, list[Path]] = {}
+        root_dir = self.ruta_proyecto.parent.parent
+        filtro = self.slugs if self.slugs else ()
+        for ruta_nivel, slugs in paths_mod.iter_niveles_hoja_con_slugs(
+            self.proyecto, root_dir=root_dir
+        ):
+            if not slugs:
+                continue
+            if filtro and not self._slugs_coinciden(slugs, filtro):
+                continue
+            if self.arco is not None and not self._coincide(slugs[0], self.arco):
+                continue
+            if self.capitulo is not None and not self._coincide(slugs[-1], self.capitulo):
+                continue
+            # Import perezoso para evitar ciclo con services/__init__.
+            from herramientas.services.artifact_service import ultima_version_texto
+
+            ultima = ultima_version_texto(ruta_nivel)
+            if ultima is None:
+                texto = ruta_nivel / "texto.md"
+                if texto.exists():
+                    ultima = texto
+            if ultima is not None:
+                padre = slugs[-2] if len(slugs) >= 2 else slugs[0]
+                capitulos_por_arco.setdefault(padre, []).append(ultima)
+
+        return dict(sorted(capitulos_por_arco.items()))
+
+    def hash_fuentes(self) -> str:
+        """Devuelve una huella de todas las fuentes que influyen en el EPUB.
+
+        Además del contenido de los capítulos, incluye CSS, metadatos, portada
+        y las versiones de las librerías de renderizado, invalidando la caché
+        cuando cambia cualquier ingrediente.
+        """
+        hasher = SourceHasher()
+        for ruta in self._listar_capitulos():
+            hasher.update_file(ruta)
+        hasher.update_text(self.css)
+        hasher.update_dict(
+            {
+                "titulo": self.titulo,
+                "autor": self.autor,
+                "idioma": self.idioma,
+                "arco": self.arco,
+                "capitulo": self.capitulo,
+                "descripcion": self.descripcion,
+                "serie": self.serie,
+                "numero_tomo": self.numero_tomo,
+                "editorial": self.editorial,
+                "isbn": self.isbn,
+                "derechos": self.derechos,
+                "fecha_publicacion": self.fecha_publicacion,
+                "typo_fix": self.aplicar_typo_fix,
+            }
+        )
+        hasher.update_file(self.portada)
+        hasher.update_module_version("ebooklib")
+        hasher.update_module_version("markdown")
+        return hasher.hexdigest()
+
+    def hash_capitulos(self) -> str:
+        """Alias de compatibilidad para ``hash_fuentes``."""
+        return self.hash_fuentes()
+
+    def _markdown_a_html(self, markdown_text: str) -> str:
         try:
             import markdown
         except ImportError as exc:
             raise ImportError("Instala 'markdown': pip install markdown") from exc
+
+        if self.aplicar_typo_fix:
+            markdown_text = normalizar_texto(markdown_text)
 
         html = markdown.markdown(markdown_text, extensions=["extra", "toc", "nl2br"])
         # Envolver en XHTML compatible con EPUB. Sin DOCTYPE ni XML declaration,
@@ -148,14 +269,14 @@ class CompiladorEPUB:
         *,
         manifest_manager: Any = None,
     ) -> Path:
-        from herramientas.services.manifest_manager import ManifestManager
+        from herramientas.services import ManifestManager
 
         mm = manifest_manager if isinstance(manifest_manager, ManifestManager) else None
         manifest = mm.cargar() if mm else None
-        hash_capitulos = self.hash_capitulos()
+        hash_fuentes = self.hash_fuentes()
 
-        if manifest is not None and manifest.hash_epub == hash_capitulos and output.exists():
-            print("[EPUB] Sin cambios detectados; usando caché.")
+        if manifest is not None and manifest.hash_epub == hash_fuentes and output.exists():
+            logger.info("[EPUB] Sin cambios detectados; usando caché.")
             return output
 
         try:
@@ -168,10 +289,24 @@ class CompiladorEPUB:
             raise ValueError("No hay capítulos procesados para compilar.")
 
         book = epub.EpubBook()
-        book.set_identifier(f"morgenstern-{self.proyecto}")
+        identificador = self.isbn if self.isbn else f"morgenstern-{self.proyecto}"
+        book.set_identifier(identificador)
         book.set_title(self.titulo)
         book.set_language(self.idioma)
         book.add_author(self.autor)
+
+        if self.descripcion:
+            book.add_metadata("DC", "description", self.descripcion)
+        if self.serie:
+            book.add_metadata("DC", "subject", self.serie)
+        if self.numero_tomo:
+            book.add_metadata("DC", "subject", f"Tomo {self.numero_tomo}")
+        if self.editorial:
+            book.add_metadata("DC", "publisher", self.editorial)
+        if self.derechos:
+            book.add_metadata("DC", "rights", self.derechos)
+        if self.fecha_publicacion:
+            book.add_metadata("DC", "date", self.fecha_publicacion)
 
         # CSS
         style = epub.EpubItem(
@@ -181,6 +316,8 @@ class CompiladorEPUB:
             content=self.css,
         )
         book.add_item(style)
+
+        book.spine = ["nav"]
 
         # Portada
         if self.portada and self.portada.exists():
@@ -210,30 +347,50 @@ class CompiladorEPUB:
 </body>
 </html>"""
             book.add_item(pagina_portada)
-            book.spine = ["nav", pagina_portada]
-        else:
-            book.spine = ["nav"]
+            book.spine.append(pagina_portada)
 
-        # Capítulos
-        toc: list[epub.EpubHtml] = []
-        for idx, ruta_capitulo in enumerate(capitulos, start=1):
-            texto_md = ruta_capitulo.read_text(encoding="utf-8")
-            # Extraer H1 para el título del capítulo
-            match = re.search(r"^#\s+(.+)$", texto_md, re.MULTILINE)
-            titulo_capitulo = match.group(1).strip() if match else f"Capítulo {idx}"
-
-            html = self._markdown_a_html(texto_md)
-            capitulo = epub.EpubHtml(
-                uid=f"cap{idx}",
-                file_name=f"capitulo_{idx}.xhtml",
-                title=titulo_capitulo,
+        # Créditos opcionales
+        ruta_creditos = self.ruta_proyecto / "recursos" / "creditos.md"
+        if ruta_creditos.exists():
+            creditos_html = self._markdown_a_html(ruta_creditos.read_text(encoding="utf-8"))
+            pagina_creditos = epub.EpubHtml(
+                uid="creditos",
+                file_name="creditos.xhtml",
+                title="Créditos",
                 lang=self.idioma,
             )
-            capitulo.content = html
-            capitulo.add_item(style)
-            book.add_item(capitulo)
-            book.spine.append(capitulo)
-            toc.append(capitulo)
+            pagina_creditos.content = creditos_html
+            pagina_creditos.add_item(style)
+            book.add_item(pagina_creditos)
+            book.spine.append(pagina_creditos)
+
+        # Capítulos con TOC jerárquico por arco
+        toc: list[Any] = []
+        capitulos_por_arco = self._listar_capitulos_por_arco()
+        global_idx = 0
+        for nombre_arco, caps in capitulos_por_arco.items():
+            titulo_arco = self._limpiar_prefijo_numerico(nombre_arco)
+            seccion = epub.Section(titulo_arco)
+            items: list[epub.EpubHtml] = []
+            for ruta_capitulo in caps:
+                global_idx += 1
+                texto_md = ruta_capitulo.read_text(encoding="utf-8")
+                match = re.search(r"^#\s+(.+)$", texto_md, re.MULTILINE)
+                titulo_capitulo = match.group(1).strip() if match else f"Capítulo {global_idx}"
+
+                html = self._markdown_a_html(texto_md)
+                capitulo = epub.EpubHtml(
+                    uid=f"cap{global_idx}",
+                    file_name=f"capitulo_{global_idx}.xhtml",
+                    title=titulo_capitulo,
+                    lang=self.idioma,
+                )
+                capitulo.content = html
+                capitulo.add_item(style)
+                book.add_item(capitulo)
+                book.spine.append(capitulo)
+                items.append(capitulo)
+            toc.append((seccion, items))
 
         book.toc = toc
         book.add_item(epub.EpubNcx())
@@ -244,9 +401,11 @@ class CompiladorEPUB:
         output.parent.mkdir(parents=True, exist_ok=True)
         epub.write_epub(str(output), book)
 
-        if mm is not None and manifest is not None:
-            manifest.hash_epub = hash_capitulos
-            mm.guardar(manifest)
+        if mm is not None:
+            # Registra el hash bajo lock recargando el manifiesto en disco:
+            # los pipelines de entrega corren en paralelo y un guardado con
+            # snapshot obsoleto pisaría los hashes de los demás pasos.
+            mm.actualizar_bajo_lock(lambda m: setattr(m, "hash_epub", hash_fuentes))
 
         return output
 
@@ -309,7 +468,7 @@ def main() -> None:
         capitulo=args.capitulo,
     )
     ruta = compilador.compilar(output)
-    print(f"EPUB compilado: {ruta}")
+    logger.info("EPUB compilado: %s", ruta)
 
 
 if __name__ == "__main__":

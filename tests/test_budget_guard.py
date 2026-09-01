@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from herramientas.services.budget_guard import BudgetExceededError, BudgetGuard
+from herramientas.services import BudgetExceededError, BudgetGuard
 
 
 @pytest.fixture

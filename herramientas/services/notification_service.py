@@ -8,7 +8,6 @@ entorno. Por defecto opera en modo noop para no requerir configuración.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 from abc import ABC, abstractmethod
@@ -17,6 +16,7 @@ from typing import Any
 
 import httpx
 
+from herramientas import __version__
 from herramientas.utils.validation import validar_url_http
 
 logger = logging.getLogger("morgenstern.notifications")
@@ -79,7 +79,7 @@ class DiscordBackend(NotificationBackend):
     @staticmethod
     def _render(payload: dict[str, Any]) -> str:
         partes = [
-            "🚨 **MORGENSTERN v13.0 — Freno de emergencia**",
+            f"🚨 **MORGENSTERN v{__version__} — Freno de emergencia**",
             f"**Evento:** {payload.get('evento')}",
             f"**Proyecto:** {payload.get('proyecto') or 'N/A'}",
         ]
@@ -136,10 +136,20 @@ class TelegramBackend(NotificationBackend):
 class NotificationService:
     """Fachada para enviar notificaciones del sistema."""
 
-    VERSION = "13.0.0"
+    VERSION = __version__
 
     def __init__(self, backend: NotificationBackend | None = None) -> None:
-        self.backend = backend or _backend_desde_env()
+        if backend is not None:
+            self.backend = backend
+        else:
+            try:
+                self.backend = _backend_desde_env()
+            except NotificationError as exc:
+                logger.warning(
+                    "No se pudo inicializar backend de notificaciones (%s); usando NoopBackend.",
+                    exc,
+                )
+                self.backend = NoopBackend()
 
     async def notify(
         self,
@@ -206,8 +216,3 @@ def _backend_desde_env() -> NotificationBackend:
         return TelegramBackend(token, chat_id, timeout=timeout)
 
     raise NotificationError(f"Proveedor de notificaciones desconocido: {provider}")
-
-
-def _format_payload_compact(payload: dict[str, Any]) -> str:
-    """Formato legible para logs y debug."""
-    return json.dumps(payload, ensure_ascii=False, indent=2)

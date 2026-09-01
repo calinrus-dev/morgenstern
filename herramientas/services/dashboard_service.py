@@ -8,6 +8,7 @@ persiste/acumula los costes de uso del LLM en disco.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -15,10 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from herramientas import paths as paths_mod
-from herramientas.services.artifact_service import ArtifactService
+from herramientas.services.artifact_service import ArtifactService, ultima_version_texto
 from herramientas.services.budget_guard import BudgetGuard
 from herramientas.services.models import CostSnapshot
 from herramientas.services.task_registry import TaskRegistry
+
+logger = logging.getLogger("morgenstern.services.dashboard_service")
 
 
 class DashboardServiceError(Exception):
@@ -47,16 +50,12 @@ class DashboardService:
         caps_con_texto = 0
         palabras_totales = 0
 
-        ruta_arcos = self._ruta_proyecto / "arcos"
-        if ruta_arcos.exists():
-            for ruta_arco in sorted(ruta_arcos.iterdir()):
-                if not ruta_arco.is_dir():
-                    continue
-                caps = self._analizar_arco(ruta_arco)
-                arcos_data.append(caps)
-                total_caps += caps["total"]
-                caps_con_texto += caps["con_texto"]
-                palabras_totales += caps["palabras"]
+        for ruta_arco in paths_mod.iter_contenedores_raiz(self.proyecto):
+            caps = self._analizar_contenedor(ruta_arco)
+            arcos_data.append(caps)
+            total_caps += caps["total"]
+            caps_con_texto += caps["con_texto"]
+            palabras_totales += caps["palabras"]
 
         artefactos = ArtifactService(self.proyecto).listar_artefactos()
         tareas_pendientes = 0
@@ -78,33 +77,26 @@ class DashboardService:
             "detalle_arcos": arcos_data,
         }
 
-    @staticmethod
-    def _analizar_arco(ruta_arco: Path) -> dict[str, Any]:
-        """Analiza un arco y devuelve métricas."""
-        ruta_capitulos = ruta_arco / "capitulos"
-        if not ruta_capitulos.exists():
-            return {
-                "nombre": ruta_arco.name,
-                "total": 0,
-                "con_texto": 0,
-                "pendientes": 0,
-                "palabras": 0,
-                "progreso": 0.0,
-            }
-
-        caps = [p for p in ruta_capitulos.iterdir() if p.is_dir()]
+    def _analizar_contenedor(self, ruta_contenedor: Path) -> dict[str, Any]:
+        """Analiza un contenedor raíz y devuelve métricas de sus niveles hoja."""
+        root_dir = self._ruta_proyecto.parent.parent
+        caps = [
+            p
+            for p in paths_mod.iter_niveles_hoja(self.proyecto, root_dir=root_dir)
+            if p.is_relative_to(ruta_contenedor)
+        ]
         total = len(caps)
         con_texto = 0
         palabras = 0
         for ruta_cap in caps:
-            versiones = sorted(ruta_cap.glob("texto_v*.md"), reverse=True)
-            if versiones:
+            ultima = ultima_version_texto(ruta_cap)
+            if ultima is not None:
                 con_texto += 1
-                texto = versiones[0].read_text(encoding="utf-8")
+                texto = ultima.read_text(encoding="utf-8")
                 palabras += len(texto.split())
 
         return {
-            "nombre": ruta_arco.name,
+            "nombre": ruta_contenedor.name,
             "total": total,
             "con_texto": con_texto,
             "pendientes": total - con_texto,
@@ -123,6 +115,7 @@ class DashboardService:
             return CostSnapshot(
                 tokens_entrada=data.get("tokens_entrada", 0),
                 tokens_salida=data.get("tokens_salida", 0),
+                tokens_razonamiento=data.get("tokens_razonamiento", 0),
                 dinero_quemado_usd=data.get("dinero_quemado_usd", 0.0),
                 iteraciones=data.get("iteraciones", 0),
                 presupuesto_usd=data.get(
@@ -131,12 +124,25 @@ class DashboardService:
                 ),
             )
         except Exception as exc:
-            raise DashboardServiceError(f"No se pudieron cargar costes: {exc}") from exc
+            logger.warning(
+                "costes.json corrupto en %s (%s); se reinicia el snapshot vacío.",
+                self._ruta_costes,
+                exc,
+            )
+            return CostSnapshot(
+                presupuesto_usd=self._cargar_presupuesto_config(),
+            )
 
-    def agregar_coste(self, tokens_in: int, tokens_out: int, coste_usd: float) -> CostSnapshot:
+    def agregar_coste(
+        self,
+        tokens_in: int,
+        tokens_out: int,
+        coste_usd: float,
+        tokens_reasoning: int = 0,
+    ) -> CostSnapshot:
         """Acumula un coste y lo persiste."""
         snapshot = self.resumen_costes()
-        snapshot.agregar(tokens_in, tokens_out, coste_usd)
+        snapshot.agregar(tokens_in, tokens_out, coste_usd, tokens_reasoning)
         self._guardar_costes(snapshot)
         return snapshot
 
@@ -146,10 +152,12 @@ class DashboardService:
 
     def _guardar_costes(self, snapshot: CostSnapshot) -> None:
         self._ruta_costes.parent.mkdir(parents=True, exist_ok=True)
-        self._ruta_costes.write_text(
+        tmp = self._ruta_costes.with_suffix(".json.tmp")
+        tmp.write_text(
             json.dumps(asdict(snapshot), indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+        tmp.replace(self._ruta_costes)
 
     def _cargar_presupuesto_config(self) -> float | None:
         """Lee presupuesto desde variable de entorno."""

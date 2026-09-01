@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 
-from herramientas.api_client import (
+from herramientas.providers import (
     CompositeLLMClient,
     MockLLMClient,
     OllamaClient,
     RespuestaLLM,
 )
+from herramientas.services import BudgetExceededError
 
 
 class FailingLLMClient(MockLLMClient):
@@ -106,3 +107,41 @@ async def test_ollama_client_agota_reintentos() -> None:
     with pytest.raises(httpx.ConnectError):
         await cliente.generate("system", "user")
     assert cliente._client.post.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_composite_llm_falla_a_fallback_con_rate_limit_openai() -> None:
+    openai = pytest.importorskip("openai")
+    response = MagicMock()
+    response.status_code = 429
+    primario = FailingLLMClient(openai.RateLimitError("rate limit", response=response, body=None))
+    fallback = MockLLMClient(respuesta_fija="respuesta fallback")
+    composite = CompositeLLMClient(primario=primario, fallback=fallback)
+
+    respuesta = await composite.generate("system", "user")
+    assert respuesta.texto == "respuesta fallback"
+
+
+@pytest.mark.asyncio
+async def test_composite_llm_no_usa_fallback_si_autenticacion_falla() -> None:
+    openai = pytest.importorskip("openai")
+    response = MagicMock()
+    response.status_code = 401
+    primario = FailingLLMClient(
+        openai.AuthenticationError("auth failed", response=response, body=None)
+    )
+    fallback = MockLLMClient(respuesta_fija="no debería usarse")
+    composite = CompositeLLMClient(primario=primario, fallback=fallback)
+
+    with pytest.raises(openai.AuthenticationError, match="auth failed"):
+        await composite.generate("system", "user")
+
+
+@pytest.mark.asyncio
+async def test_composite_llm_no_usa_fallback_si_presupuesto_agotado() -> None:
+    primario = FailingLLMClient(BudgetExceededError(10.0, 10.0))
+    fallback = MockLLMClient(respuesta_fija="no debería usarse")
+    composite = CompositeLLMClient(primario=primario, fallback=fallback)
+
+    with pytest.raises(BudgetExceededError, match="LLM_DAILY_BUDGET_LIMIT"):
+        await composite.generate("system", "user")

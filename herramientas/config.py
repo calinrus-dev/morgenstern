@@ -18,6 +18,9 @@ from dotenv import load_dotenv
 load_dotenv(override=False)
 
 
+LOG_FORMAT = os.getenv("MORGENSTERN_LOG_FORMAT", "text").lower()
+
+
 # ─────────────────────────────────────────────────────────────
 # RUTAS
 # ─────────────────────────────────────────────────────────────
@@ -34,11 +37,35 @@ DEFAULT_DIST_DIR = Path(
     os.getenv("DEFAULT_DIST_DIR") or _default_dist
 )
 
+def _resolver_ruta_binario(nombre: str) -> Path:
+    """Resuelve la ruta de un binario externo.
+
+    Orden de prioridad:
+      1. Variable de entorno específica (``FFMPEG_PATH``, ``FFPROBE_PATH``).
+      2. Binario empaquetado en ``ROOT_DIR/bin/`` (con extensión ``.exe`` en Windows).
+      3. Comando disponible en ``PATH`` vía ``shutil.which``.
+    """
+    env = os.getenv(f"{nombre.upper()}_PATH", "").strip()
+    if env:
+        return Path(env)
+
+    import shutil
+    import sys
+
+    sufijo = ".exe" if sys.platform == "win32" else ""
+    ruta_empaquetada = ROOT_DIR / "bin" / f"{nombre}{sufijo}"
+    if ruta_empaquetada.exists():
+        return ruta_empaquetada
+
+    encontrado = shutil.which(nombre)
+    return Path(encontrado) if encontrado else Path(nombre)
+
+
 # ─────────────────────────────────────────────────────────────
 # HERRAMIENTAS EXTERNAS
 # ─────────────────────────────────────────────────────────────
-FFMPEG_PATH = Path(os.getenv("FFMPEG_PATH") or "ffmpeg")
-FFPROBE_PATH = Path(os.getenv("FFPROBE_PATH") or "ffprobe")
+FFMPEG_PATH = _resolver_ruta_binario("ffmpeg")
+FFPROBE_PATH = _resolver_ruta_binario("ffprobe")
 
 # ─────────────────────────────────────────────────────────────
 # LOGGING
@@ -80,11 +107,20 @@ def configurar_logging(
     effective_level = (level or LOG_LEVEL).upper()
     effective_file = Path(log_file or LOG_FILE)
 
+    if LOG_FORMAT == "json":
+        from herramientas.services import JsonFormatter
+
+        formatter: logging.Formatter = JsonFormatter()
+    else:
+        formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
+    stream_handler = logging.StreamHandler()
+    stream_handler.setFormatter(formatter)
+    file_handler = logging.FileHandler(effective_file, encoding="utf-8")
+    file_handler.setFormatter(formatter)
+
     logging.basicConfig(
         level=effective_level,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        handlers=[
-            logging.StreamHandler(),
-            logging.FileHandler(effective_file, encoding="utf-8"),
-        ],
+        handlers=[stream_handler, file_handler],
+        force=True,
     )

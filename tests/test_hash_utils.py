@@ -40,3 +40,15 @@ def test_main_archivo(tmp_path, monkeypatch, capsys):
         hash_utils.main()
     out, _ = capsys.readouterr()
     assert out.strip() == hashlib.sha256(b"abc").hexdigest()
+
+
+def test_source_hasher_version_inexistente():
+    hasher = hash_utils.SourceHasher()
+    hasher.update_module_version("modulo_que_no_existe_xyz")
+    assert hasher.hexdigest() == hashlib.sha256().hexdigest()
+
+
+def test_source_hasher_update_dict():
+    hasher = hash_utils.SourceHasher()
+    hasher.update_dict({"a": 1})
+    assert len(hasher.hexdigest()) == 64

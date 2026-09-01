@@ -17,7 +17,7 @@ def test_coincide_por_slug():
     assert not CompiladorEPUB._coincide("001_genesis", "otro")
 
 
-def test_listar_capitulos(tmp_path, monkeypatch):
+def test_compilador_lista_capitulos_ultima_version(tmp_path, monkeypatch):
     monkeypatch.setattr(comp_mod, "ROOT_DIR", tmp_path)
     proyecto = tmp_path / "proyectos" / "test"
     cap_dir = proyecto / "arcos" / "001_arco" / "capitulos" / "001_cap"
@@ -55,7 +55,8 @@ def test_hash_capitulos(tmp_path, monkeypatch):
 
 
 def test_markdown_a_html():
-    html = CompiladorEPUB._markdown_a_html("# Título\n\nPárrafo.")
+    comp = CompiladorEPUB("test", "T", "A")
+    html = comp._markdown_a_html("# Título\n\nPárrafo.")
     assert "Título" in html
     assert "Párrafo." in html
     assert "style.css" in html
@@ -71,7 +72,7 @@ def test_compilar_sin_capitulos(tmp_path, monkeypatch):
 
 
 def test_compilar_usa_cache(tmp_path, monkeypatch):
-    from herramientas.services.manifest_manager import ManifestManager
+    from herramientas.services import ManifestManager
 
     monkeypatch.setattr(comp_mod, "ROOT_DIR", tmp_path)
     proyecto = tmp_path / "proyectos" / "test"

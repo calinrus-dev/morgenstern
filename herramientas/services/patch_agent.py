@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Any, cast
 
-from herramientas.api_client import LLMClient
+from herramientas.providers import LLMClient
 
 logger = logging.getLogger("morgenstern.patch_agent")
 

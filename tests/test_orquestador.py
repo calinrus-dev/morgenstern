@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from herramientas.api_client import RespuestaLLM
 from herramientas.orquestador import MotorMorgenstern
+from herramientas.providers import RespuestaLLM
 
 
 def test_hash_archivos_es_estable(tmp_path):
@@ -11,8 +11,8 @@ def test_hash_archivos_es_estable(tmp_path):
     archivo.write_text("contenido", encoding="utf-8")
 
     motor = MotorMorgenstern(num_workers=1, proveedor_llm="mock")
-    h1 = motor._hash_archivos([archivo])
-    h2 = motor._hash_archivos([archivo])
+    h1 = motor.hash_archivos([archivo])
+    h2 = motor.hash_archivos([archivo])
     assert h1 == h2
     assert isinstance(h1, str)
 

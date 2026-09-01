@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-from herramientas.api_client import KimiClient
+from herramientas.providers import KimiClient
 
 
 @pytest.mark.asyncio

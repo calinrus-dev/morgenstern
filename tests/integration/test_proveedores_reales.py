@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from herramientas.api_client import (
+from herramientas.providers import (
     AnthropicClient,
     GeminiClient,
     KimiClient,

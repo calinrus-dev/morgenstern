@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from herramientas.api_client import LLMClient, RespuestaLLM
+from herramientas.providers import LLMClient, RespuestaLLM
 from herramientas.services import MultiAgentAuditor
 
 
@@ -49,8 +49,7 @@ async def test_panel_aprueba_cuando_todos_aprueban() -> None:
     auditor = MultiAgentAuditor(
         llm_client=MockLLM(respuestas),
         proyecto="p",
-        arco="a",
-        capitulo="c",
+        slugs=("a", "c"),
     )
 
     resultado = await auditor.auditar("Texto de capítulo")
@@ -72,8 +71,7 @@ async def test_panel_rechaza_si_fallo_critico() -> None:
     auditor = MultiAgentAuditor(
         llm_client=MockLLM(respuestas),
         proyecto="p",
-        arco="a",
-        capitulo="c",
+        slugs=("a", "c"),
     )
 
     resultado = await auditor.auditar("Texto de capítulo")
@@ -93,8 +91,7 @@ async def test_panel_rechaza_si_sintesis_rechaza() -> None:
     auditor = MultiAgentAuditor(
         llm_client=MockLLM(respuestas),
         proyecto="p",
-        arco="a",
-        capitulo="c",
+        slugs=("a", "c"),
     )
 
     resultado = await auditor.auditar("Texto de capítulo")
@@ -113,8 +110,7 @@ async def test_panel_rechaza_si_sintesis_no_devuelve_json() -> None:
     auditor = MultiAgentAuditor(
         llm_client=MockLLM(respuestas),
         proyecto="p",
-        arco="a",
-        capitulo="c",
+        slugs=("a", "c"),
     )
 
     resultado = await auditor.auditar("Texto de capítulo")
@@ -134,8 +130,7 @@ async def test_especialista_json_invalido_se_convierte_en_critico() -> None:
     auditor = MultiAgentAuditor(
         llm_client=MockLLM(respuestas),
         proyecto="p",
-        arco="a",
-        capitulo="c",
+        slugs=("a", "c"),
     )
 
     resultado = await auditor.auditar("Texto de capítulo")
@@ -155,8 +150,7 @@ async def test_auditar_soporta_bloque_markdown_json() -> None:
     auditor = MultiAgentAuditor(
         llm_client=MockLLM(respuestas),
         proyecto="p",
-        arco="a",
-        capitulo="c",
+        slugs=("a", "c"),
     )
 
     resultado = await auditor.auditar("Texto de capítulo")

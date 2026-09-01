@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import contextlib
 import hashlib
 import json
 import logging
@@ -34,13 +33,16 @@ from typing import Any
 # CONFIGURACIÓN
 # ─────────────────────────────────────────────────────────────
 from herramientas import config
-from herramientas.api_client import (
+from herramientas import paths as paths_mod
+from herramientas.providers import (
     LLMClient,
     RespuestaLLM,
     cargar_system_prompt,
     crear_cliente_llm,
 )
-from herramientas.services.context_shield import ContextShield
+from herramientas.services import ContextShield, siguiente_version_texto
+from herramientas.services.character_filter import filtrar_personajes
+from herramientas.services.lock_manager import ProjectLockError, lock_nivel
 from herramientas.utils.validation import validar_slug
 
 ROOT_DIR = config.ROOT_DIR
@@ -132,7 +134,8 @@ class MotorMorgenstern:
 
     # ── Caché de contexto inmutable ──────────────────────────
     @staticmethod
-    def _hash_archivos(rutas: list[Path]) -> str:
+    def hash_archivos(rutas: list[Path]) -> str:
+        """Calcula un hash de los contenidos de una lista de archivos."""
         h = hashlib.sha256()
         for ruta in rutas:
             if ruta.exists():
@@ -175,7 +178,7 @@ class MotorMorgenstern:
         ):
             archivos_inmutables.append(ruta_proyecto / subpath)
 
-        hash_inm = self._hash_archivos(archivos_inmutables)
+        hash_inm = self.hash_archivos(archivos_inmutables)
         ruta_cache = self._ruta_cache_inmutable(proyecto, hash_inm)
 
         if ruta_cache.exists():
@@ -190,93 +193,15 @@ class MotorMorgenstern:
         logger.info("[Cache] Capa inmutable generada y guardada: %s", ruta_cache)
         return contenido, archivos_inmutables
 
-    @staticmethod
-    def _obtener_aliases(ruta_ficha: Path) -> list[str]:
-        aliases: list[str] = []
-        if not ruta_ficha.exists():
-            return aliases
-        contenido = ruta_ficha.read_text(encoding="utf-8")
-
-        # 1. Intentar parsear YAML frontmatter
-        import yaml
-
-        match = re.match(r"^---\s*\n(.*?)\n---\s*\n", contenido, re.DOTALL)
-        if match:
-            try:
-                data = yaml.safe_load(match.group(1))
-                if isinstance(data, dict):
-                    aliases_val = data.get("aliases") or data.get("alias")
-                    if isinstance(aliases_val, list):
-                        aliases.extend([str(a).lower().strip() for a in aliases_val])
-                    elif isinstance(aliases_val, str):
-                        aliases.extend(
-                            [a.lower().strip() for a in aliases_val.split(",") if a.strip()]
-                        )
-            except Exception:
-                pass
-
-        # 2. Buscar en la sección de IDENTIDAD si hay un campo de Alias
-        # Ej: - **Alias:** Vlad, Tenebris
-        match_alias = re.search(r"-\s*\*\*Alias:\*\*\s*(.+)", contenido, re.IGNORECASE)
-        if match_alias:
-            for val in match_alias.group(1).split(","):
-                val_clean = val.strip().lower()
-                val_clean = re.sub(r"[`*_]", "", val_clean)
-                if val_clean and val_clean not in aliases:
-                    aliases.append(val_clean)
-
-        return aliases
-
     # ── Filtro inteligente de personajes ─────────────────────
     def _filtrar_personajes(self, proyecto: str, borrador: str) -> list[Path]:
-        """Carga solo las fichas de personajes cuyo nombre o alias aparezcan en el borrador."""
-        ruta_personajes = ROOT_DIR / "proyectos" / proyecto / "personajes"
-        if not ruta_personajes.exists():
-            return []
+        """Carga solo las fichas de personajes cuyo nombre o alias aparezcan en el borrador.
 
-        seleccionados: list[Path] = []
-        borrador_lower = borrador.lower()
-        for personaje_dir in sorted(ruta_personajes.iterdir()):
-            if not personaje_dir.is_dir():
-                continue
-
-            # Candidatos a partir del nombre de la carpeta (sin prefijos)
-            nombre_carpeta = personaje_dir.name.lower().lstrip("0123456789_")
-
-            # Buscar aliases en la ficha del personaje
-            ruta_ficha = personaje_dir / "ficha.md"
-            aliases = self._obtener_aliases(ruta_ficha)
-
-            candidatos = [nombre_carpeta] + aliases
-            # Si el nombre de la carpeta tiene guión bajo, agregar partes
-            # (ej. "vlad" y "tenebris" de "vlad_tenebris").
-            if "_" in nombre_carpeta:
-                candidatos.extend(nombre_carpeta.split("_"))
-
-            candidatos = list({c.lower().strip() for c in candidatos if c.strip()})
-
-            match_found = False
-            for cand in candidatos:
-                if len(cand) < 3:
-                    continue
-                if re.search(rf"\b{re.escape(cand)}\b", borrador_lower):
-                    match_found = True
-                    break
-
-            if match_found:
-                seleccionados.extend(
-                    [
-                        personaje_dir / "ficha.md",
-                        personaje_dir / "evolucion.md",
-                        personaje_dir / "relaciones.md",
-                    ]
-                )
-                logger.debug("[Personajes] Incluido %s por alias/nombre", personaje_dir.name)
-
-        if not seleccionados:
-            logger.warning("[Personajes] Ningun personaje detectado en el borrador.")
-
-        return seleccionados
+        Delega en ``services.character_filter``, la implementación única
+        compartida con ``ContextBuilder`` (palabra completa con ``\\b``, mínimo
+        3 caracteres, aliases y fichas modulares ficha/evolución/relaciones).
+        """
+        return filtrar_personajes(ROOT_DIR / "proyectos" / proyecto, borrador)
 
     # ── Constructor de contexto por capas ────────────────────
     def cargar_contexto_capas(self, proyecto: str, arco: str, capitulo: str) -> str:
@@ -284,8 +209,9 @@ class MotorMorgenstern:
         if not ruta_proyecto.exists():
             raise FileNotFoundError(f"No existe el proyecto: {ruta_proyecto}")
 
-        ruta_arco = ruta_proyecto / "arcos" / arco
-        ruta_capitulo = ruta_arco / "capitulos" / capitulo
+        ruta_capitulo = paths_mod.ruta_nivel(proyecto, arco, capitulo, root_dir=ROOT_DIR)
+        # El contenedor padre se usa para leer las capas de arco/parte/etc.
+        ruta_arco = ruta_capitulo.parent.parent
 
         capa_inmutable, _ = self._cargar_capa_inmutable(proyecto)
         config_proyecto = self._leer(ruta_proyecto / "config_proyecto.md")
@@ -304,7 +230,7 @@ class MotorMorgenstern:
         partes.append(self._leer(ruta_arco / "resumen_arco.md"))
         partes.append(self._leer(ruta_arco / "curva_tension.md"))
         partes.append(self._leer(ruta_arco / "objetivos.md"))
-        partes.append("\n[CAPA_Capitulo]")
+        partes.append("\n[CAPA_CAPITULO]")
         partes.append(self._leer(ruta_capitulo / "resumen_capitulo.md"))
 
         # Personajes filtrados por aparición en el borrador.
@@ -324,29 +250,17 @@ class MotorMorgenstern:
             return f"<!-- {ruta.name} -->\n" + ruta.read_text(encoding="utf-8")
         return f"<!-- {ruta.name} [AUSENTE] -->\n"
 
-    def _ruta_capitulo(self, proyecto: str, arco: str, capitulo: str) -> Path:
-        return ROOT_DIR / "proyectos" / proyecto / "arcos" / arco / "capitulos" / capitulo
-
     # ── Locks por capítulo ───────────────────────────────────
-    def _ruta_lock(self, proyecto: str, arco: str, capitulo: str) -> Path:
-        ruta_capitulo = self._ruta_capitulo(proyecto, arco, capitulo)
-        ruta_capitulo.mkdir(parents=True, exist_ok=True)
-        return ruta_capitulo / ".lock"
-
-    def _adquirir_lock(self, proyecto: str, arco: str, capitulo: str) -> bool:
-        ruta_lock = self._ruta_lock(proyecto, arco, capitulo)
-        try:
-            fd = os.open(ruta_lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            with os.fdopen(fd, "w") as f:
-                f.write(f"pid={os.getpid()}\ntime={time.time_ns()}")
-            return True
-        except FileExistsError:
-            return False
-
-    def _liberar_lock(self, proyecto: str, arco: str, capitulo: str) -> None:
-        ruta_lock = self._ruta_lock(proyecto, arco, capitulo)
-        with contextlib.suppress(FileNotFoundError):
-            ruta_lock.unlink()
+    # Se delega en ``services.lock_manager.lock_nivel`` (filelock), que ya
+    # implementa recuperación de locks huérfanos vía metadatos con PID y no
+    # crea el directorio del capítulo solo para consultar el lock. El lock
+    # vive en ``proyectos/<slug>/.agentes/locks/<arco>_<capitulo>.lock``.
+    @staticmethod
+    def _lock_capitulo(proyecto: str, arco: str, capitulo: str) -> Any:
+        # timeout=0.0: si el lock está ocupado se omite la tarea de inmediato
+        # (semántica histórica del orquestador), reintentando una única vez
+        # solo si el lock pertenece a un proceso muerto (huérfano).
+        return lock_nivel(proyecto, arco, capitulo, timeout=0.0)
 
     # ── Checkpoints ──────────────────────────────────────────
     # Un archivo por capítulo para eliminar condiciones de carrera entre workers.
@@ -378,6 +292,20 @@ class MotorMorgenstern:
         system_prompt = cargar_system_prompt(agente, root_dir=ROOT_DIR)
         prompt_protegido = self._context_shield.proteger_texto(prompt_trabajo)
         return await self.llm_client.generate(system_prompt, prompt_protegido)
+
+    @staticmethod
+    def _veredicto_aprobado(texto: str) -> bool:
+        """Parsea el veredicto del auditor de forma robusta.
+
+        Se considera APROBADO solo si el texto contiene "APROBADO" y NO
+        contiene marcas de rechazo ("NO APROBADO" o "RECHAZADO"), todo en
+        comparación case-insensitive. Así, "NO APROBADO" nunca cuenta como
+        aprobación aunque contenga la subcadena "APROBADO".
+        """
+        upper = texto.upper()
+        if "NO APROBADO" in upper or "RECHAZADO" in upper:
+            return False
+        return "APROBADO" in upper
 
     # ── Bucle cerrado de agentes ─────────────────────────────
     async def procesar_ciclo_capitulo(
@@ -440,7 +368,7 @@ class MotorMorgenstern:
                 proyecto, resp_auditoria.tokens_entrada, resp_auditoria.tokens_salida
             )
 
-            if "APROBADO" in resp_auditoria.texto.upper():
+            if self._veredicto_aprobado(resp_auditoria.texto):
                 logger.info(
                     "[Ciclo] %s :: %s | Auditoria narrativa APROBADA",
                     proyecto,
@@ -448,16 +376,17 @@ class MotorMorgenstern:
                 )
                 break
 
-            feedback_auditoria = resp_auditoria.texto.replace("RECHAZADO", "").strip()
+            feedback_auditoria = re.sub(
+                r"RECHAZADO", "", resp_auditoria.texto, flags=re.IGNORECASE
+            ).strip()
             logger.warning(
                 "[Ciclo] %s :: %s | Auditoria narrativa RECHAZADA. Reintentando...",
                 proyecto,
                 capitulo_id,
             )
 
-        if (
-            intentos >= MAX_INTENTOS_AUDITORIA
-            and "APROBADO" not in logs_narrativos[-1].texto.upper()
+        if intentos >= MAX_INTENTOS_AUDITORIA and not self._veredicto_aprobado(
+            logs_narrativos[-1].texto
         ):
             logger.error(
                 "[Ciclo] %s :: %s | Capitulo ENCALLADO. Requiere supervision humana.",
@@ -485,9 +414,9 @@ class MotorMorgenstern:
     def _aplicar_correcciones_formato(texto_redactor: str, texto_formato: str) -> str:
         """Aplica las correcciones del auditor de formato sin contaminar el manuscrito."""
         lineas = texto_formato.splitlines()
-        veredicto = lineas[0].strip().upper() if lineas else ""
+        veredicto = lineas[0].strip() if lineas else ""
 
-        if "APROBADO" not in veredicto or "RECHAZADO" in veredicto:
+        if not MotorMorgenstern._veredicto_aprobado(veredicto):
             return texto_redactor
 
         texto_limpio = "\n".join(lineas[1:]).strip()
@@ -523,34 +452,38 @@ class MotorMorgenstern:
             capitulo_id = f"{arco}_{capitulo}"
             logger.info("[Worker-%d] Iniciando %s :: %s", worker_id, proyecto, capitulo_id)
 
-            if not self._adquirir_lock(proyecto, arco, capitulo):
+            lock = self._lock_capitulo(proyecto, arco, capitulo)
+            try:
+                async with lock.aacquire(task_id=capitulo_id):
+                    try:
+                        await self.procesar_capitulo(proyecto, arco, capitulo, tarea.modo)
+                    except Exception as exc:
+                        logger.exception(
+                            "[Worker-%d] ERROR CRITICO en %s :: %s: %s",
+                            worker_id,
+                            proyecto,
+                            capitulo_id,
+                            exc,
+                        )
+                        self._guardar_checkpoint(proyecto, arco, capitulo, "ERROR", 0)
+            except ProjectLockError:
                 logger.warning(
                     "[Worker-%d] %s :: %s YA ESTA EN PROCESO. Se omite.",
                     worker_id,
                     proyecto,
                     capitulo_id,
                 )
-                self.cola_tareas.task_done()
-                continue
-
-            try:
-                await self._procesar_capitulo(proyecto, arco, capitulo, tarea.modo)
-            except Exception as exc:
-                logger.exception(
-                    "[Worker-%d] ERROR CRITICO en %s :: %s: %s",
-                    worker_id,
-                    proyecto,
-                    capitulo_id,
-                    exc,
-                )
-                self._guardar_checkpoint(proyecto, arco, capitulo, "ERROR", 0)
             finally:
-                self._liberar_lock(proyecto, arco, capitulo)
                 self.cola_tareas.task_done()
 
-    async def _procesar_capitulo(
+    async def procesar_capitulo(
         self, proyecto: str, arco: str, capitulo: str, modo: str, skip_auditoria: bool = False
     ) -> None:
+        """Procesa un nivel hoja completo: contexto, ciclo de agentes y artefacto.
+
+        API pública del motor para que las capas superiores (p. ej.
+        ``ApplicationService``) no dependan de métodos privados.
+        """
         self._guardar_checkpoint(proyecto, arco, capitulo, "EN_PROCESO", 0)
         capitulo_id = f"{arco}_{capitulo}"
 
@@ -599,6 +532,9 @@ class MotorMorgenstern:
             artefacto.ruta_texto,
         )
 
+    # Alias legacy por compatibilidad con callers/tests previos.
+    _procesar_capitulo = procesar_capitulo
+
     @staticmethod
     def _extraer_resumen_capitulo(texto: str) -> str | None:
         """Extrae el bloque de resumen generado por el redactor."""
@@ -618,10 +554,13 @@ class MotorMorgenstern:
         logs_narrativos: list[RespuestaLLM],
         log_formato: RespuestaLLM,
     ) -> Artefacto:
-        ruta_salida = self._ruta_capitulo(proyecto, arco, capitulo)
+        ruta_salida = paths_mod.ruta_nivel_hoja(proyecto, arco, capitulo, root_dir=ROOT_DIR)
         ruta_salida.mkdir(parents=True, exist_ok=True)
         capitulo_id = f"{arco}_{capitulo}"
-        version = time.time_ns()
+        # Versionado secuencial unificado con ArtifactService. Las versiones
+        # legacy con time.time_ns() se respetan y la siguiente continúa desde
+        # el máximo entero existente.
+        version = siguiente_version_texto(ruta_salida)
 
         # Extraer y guardar resumen aislado en la carpeta del capítulo.
         resumen = self._extraer_resumen_capitulo(texto)
@@ -636,7 +575,7 @@ class MotorMorgenstern:
             if idx != -1:
                 texto = texto[:idx].strip()
 
-        ruta_texto = ruta_salida / f"texto_v{version}.md"
+        ruta_texto = ruta_salida / f"texto_v{version:03d}.md"
         ruta_texto.write_text(texto, encoding="utf-8")
 
         ruta_analisis = ruta_salida / f"analisis_ritmo_v{version}.md"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -74,9 +75,7 @@ class _MockMotor(ap.MotorTTS):
         ruta_salida.write_bytes(b"audio")
         return ruta_salida
 
-    def sintetizar_multivoz(
-        self, segmentos: list[dict[str, Any]], ruta_salida: Path
-    ) -> Path:
+    def sintetizar_multivoz(self, segmentos: list[dict[str, Any]], ruta_salida: Path) -> Path:
         self.sintetizados.append((str(segmentos), ruta_salida))
         ruta_salida.write_bytes(b"audio")
         return ruta_salida
@@ -85,6 +84,7 @@ class _MockMotor(ap.MotorTTS):
 @pytest.fixture
 def tmp_audio_proyecto(tmp_path, monkeypatch):
     monkeypatch.setattr(ap, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(ap, "TTS_VALIDATE_OUTPUT", False)
     proyecto = tmp_path / "proyectos" / "test_audio"
     cap_dir = proyecto / "arcos" / "001_arco" / "capitulos" / "001_cap"
     cap_dir.mkdir(parents=True)
@@ -98,7 +98,7 @@ def test_pipeline_audio_carga_mapa_voces(tmp_audio_proyecto):
     assert "NARRADOR" in pipeline.mapa_voces
 
 
-def test_pipeline_audio_listar_capitulos(tmp_audio_proyecto):
+def test_pipeline_audio_lista_capitulos_para_renderizar(tmp_audio_proyecto):
     motor = _MockMotor()
     pipeline = ap.PipelineAudio("test_audio", motor=motor)
     capitulos = pipeline._listar_capitulos()
@@ -106,22 +106,47 @@ def test_pipeline_audio_listar_capitulos(tmp_audio_proyecto):
     assert capitulos[0].name == "texto_v1.md"
 
 
-def test_pipeline_audio_renderizar(tmp_audio_proyecto):
+@patch("herramientas.audio_pipeline.masterizar_wav")
+def test_pipeline_audio_renderizar(mock_masterizar, tmp_audio_proyecto):
     motor = _MockMotor()
     pipeline = ap.PipelineAudio("test_audio", motor=motor)
     salidas = pipeline.renderizar(multivoz=False)
     assert len(salidas) == 1
     assert salidas[0].exists()
     assert len(motor.sintetizados) == 1
+    mock_masterizar.assert_called_once()
 
 
 def test_pipeline_audio_renderizar_sin_capitulos(tmp_path, monkeypatch):
     monkeypatch.setattr(ap, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(ap, "TTS_VALIDATE_OUTPUT", False)
     (tmp_path / "proyectos" / "test_vacio" / "arcos").mkdir(parents=True)
     motor = _MockMotor()
     pipeline = ap.PipelineAudio("test_vacio", motor=motor)
     with pytest.raises(ValueError, match="No hay capitulos"):
         pipeline.renderizar()
+
+
+@patch("herramientas.audio_pipeline.masterizar_wav")
+def test_pipeline_audio_usa_fallback_si_principal_falla(
+    mock_masterizar, tmp_audio_proyecto, monkeypatch
+):
+    class FallaPrimero(_MockMotor):
+        def sintetizar(self, texto, ruta_salida, voz=None):
+            raise RuntimeError("motor principal falló")
+
+    class FallbackMotor(_MockMotor):
+        pass
+
+    monkeypatch.setattr(ap, "TTS_FALLBACK_ENGINE", "coqui")
+    monkeypatch.setattr(ap, "crear_motor_tts", lambda engine: FallbackMotor())
+    monkeypatch.setattr(ap, "TTS_MAX_RETRIES", 1)
+
+    pipeline = ap.PipelineAudio("test_audio", motor=FallaPrimero())
+    salidas = pipeline.renderizar(multivoz=False)
+    assert len(salidas) == 1
+    assert salidas[0].exists()
+    mock_masterizar.assert_called_once()
 
 
 def test_descargar_atomico_hash_correcto(tmp_path):

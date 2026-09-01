@@ -7,9 +7,8 @@ from pathlib import Path
 import pytest
 
 from herramientas import paths as paths_mod
-from herramientas.services import ContextRetriever
+from herramientas.services import ContextRetriever, vector_store_disponible
 from herramientas.services.embedding_client import MockEmbeddingClient
-from herramientas.services.vector_store import vector_store_disponible
 
 
 @pytest.fixture

@@ -74,6 +74,10 @@ class CanonIndex:
         "cronologia": "linea_temporal/cronologia.md",
     }
 
+    # Versión del formato de caché; se incrementa al cambiar la estructura
+    # serializada para invalidar cachés antiguas de proyectos reales.
+    CACHE_VERSION = 2
+
     def __init__(
         self,
         proyecto: str,
@@ -88,8 +92,14 @@ class CanonIndex:
 
         self.lugares: dict[str, dict[str, Any]] = {}
         self.personajes: dict[str, dict[str, Any]] = {}
-        self.cronologia: dict[str, str] = {}
+        # Cronología dividida en dos mapas para admitir varios eventos por año
+        # y evitar colisiones entre claves de año y nombres de evento.
+        self.eventos_por_anio: dict[str, list[str]] = {}
+        self.anios_por_evento: dict[str, str] = {}
         self.reglas: list[dict[str, Any]] = []
+        # DEPRECATED: las tripletas ya no se construyen (CanonGuard no las
+        # usaba); el atributo se conserva vacío por compatibilidad con
+        # consumidores legacy (p. ej. conversational_cli).
         self.tripletas: list[tuple[str, str, str]] = []
         self._hashes: dict[str, str] = {}
 
@@ -103,7 +113,10 @@ class CanonIndex:
             try:
                 data = json.loads(self.cache_path.read_text(encoding="utf-8"))
                 hashes_actuales = self._calcular_hashes()
-                if data.get("hashes") == hashes_actuales:
+                if (
+                    data.get("version") == self.CACHE_VERSION
+                    and data.get("hashes") == hashes_actuales
+                ):
                     self._desde_dict(data)
                     logger.debug("CanonIndex cargado desde caché para %s", self.proyecto)
                     return
@@ -116,14 +129,14 @@ class CanonIndex:
     def _guardar(self) -> None:
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         data = {
-            "version": 1,
+            "version": self.CACHE_VERSION,
             "generado": datetime.now(UTC).isoformat(),
             "hashes": self._hashes,
             "lugares": self.lugares,
             "personajes": self.personajes,
-            "cronologia": self.cronologia,
+            "eventos_por_anio": self.eventos_por_anio,
+            "anios_por_evento": self.anios_por_evento,
             "reglas": self.reglas,
-            "tripletas": [list(t) for t in self.tripletas],
         }
         self.cache_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -151,9 +164,9 @@ class CanonIndex:
         self._hashes = data.get("hashes", {})
         self.lugares = data.get("lugares", {})
         self.personajes = data.get("personajes", {})
-        self.cronologia = data.get("cronologia", {})
+        self.eventos_por_anio = data.get("eventos_por_anio", {})
+        self.anios_por_evento = data.get("anios_por_evento", {})
         self.reglas = data.get("reglas", [])
-        self.tripletas = [tuple(t) for t in data.get("tripletas", [])]
 
     # ------------------------------------------------------------------
     # Construcción del índice
@@ -173,10 +186,13 @@ class CanonIndex:
         # Lugares y reglas pueden vivir en mundo/ o en cualquier archivo de lore.
         self._parsear_lugares(fuente, texto)
         self._parsear_reglas(fuente, texto)
-        self._parsear_tripletas(fuente, texto)
 
     # -- Personajes ------------------------------------------------------
     def _parsear_personaje(self, fuente: str, texto: str) -> None:
+        # El "personaje actual" es local a cada archivo: un "Estado:" o una
+        # muerte narrada antes de cualquier "Nombre:" no debe contaminar la
+        # última ficha del archivo anterior (el dict es global multiarchivo).
+        actual: str | None = None
         for linea in texto.splitlines():
             linea_limpia = linea.strip().lstrip("#-* ")
             match_nombre = re.match(r"(?:Nombre|nombre)\s*[:\-]\s*(.+)", linea_limpia)
@@ -185,13 +201,13 @@ class CanonIndex:
                 if nombre not in self.personajes:
                     alias = nombre.split()[0] if " " in nombre else ""
                     self.personajes[nombre] = {"fuente": fuente, "alias": alias}
+                actual = nombre
                 continue
             match_estado = re.match(r"(?:Estado|estado)\s*[:\-]\s*(.+)", linea_limpia)
             if match_estado:
-                # Asigna el estado al último nombre encontrado en la ficha.
-                if self.personajes:
-                    ultimo = list(self.personajes.keys())[-1]
-                    self.personajes[ultimo]["estado"] = self._normalizar_estado(
+                # Asigna el estado al último nombre encontrado en ESTA ficha.
+                if actual is not None:
+                    self.personajes[actual]["estado"] = self._normalizar_estado(
                         match_estado.group(1)
                     )
                 continue
@@ -201,9 +217,8 @@ class CanonIndex:
                 linea_limpia,
                 re.IGNORECASE,
             )
-            if match_muerte and self.personajes:
-                ultimo = list(self.personajes.keys())[-1]
-                self.personajes[ultimo]["estado"] = "muerto"
+            if match_muerte and actual is not None:
+                self.personajes[actual]["estado"] = "muerto"
 
     def _normalizar_estado(self, estado: str) -> str:
         estado_lower = estado.lower()
@@ -224,11 +239,12 @@ class CanonIndex:
             if match:
                 anio = match.group(1)
                 evento = match.group(2).strip()
-                self.cronologia[anio] = evento
+                # Varios eventos pueden compartir el mismo año.
+                self.eventos_por_anio.setdefault(anio, []).append(evento)
                 # También indexamos el evento por su nombre para detectar años incorrectos.
                 nombre_evento = re.split(r"[\.\-,;]", evento)[0].strip()
                 if nombre_evento:
-                    self.cronologia[nombre_evento.lower()] = anio
+                    self.anios_por_evento[nombre_evento.lower()] = anio
 
     # -- Lugares ---------------------------------------------------------
     def _parsear_lugares(self, fuente: str, texto: str) -> None:
@@ -308,25 +324,6 @@ class CanonIndex:
                     }
                 )
 
-    # -- Tripletas -------------------------------------------------------
-    def _parsear_tripletas(self, fuente: str, texto: str) -> None:
-        patrones = [
-            re.compile(r"(.+?)\s+(es|era|fue|son|será)\s+(.+)", re.IGNORECASE),
-            re.compile(r"(.+?)\s+(tiene|posee|poseía|tuvo)\s+(.+)", re.IGNORECASE),
-            re.compile(r"(.+?)\s+(odia|ama|mató|derrotó|salvó)\s+a\s+(.+)", re.IGNORECASE),
-        ]
-        for linea in texto.splitlines():
-            linea_limpia = linea.strip().lstrip("#-* ")
-            for patron in patrones:
-                match = patron.match(linea_limpia)
-                if match:
-                    sujeto = match.group(1).strip()
-                    rel = match.group(2).strip()
-                    obj = match.group(3).strip()
-                    if len(sujeto) > 2 and len(obj) > 2:
-                        self.tripletas.append((sujeto, rel, obj))
-                    break
-
     # ------------------------------------------------------------------
     # Normalización
     # ------------------------------------------------------------------
@@ -360,6 +357,10 @@ class CanonGuard:
         "antiguamente",
         "en el pasado",
     )
+    # Heurística de año: un número solo se considera año si tiene 4 dígitos
+    # o si va precedido de "año" (p. ej. "en el año 950"). Así evitamos
+    # confundir cantidades, edades o distancias con fechas canónicas.
+    PATRON_ANIO = re.compile(r"\baño\s+(\d{1,4})\b|\b(\d{4})\b", re.IGNORECASE)
 
     def __init__(self, indice: CanonIndex) -> None:
         self.indice = indice
@@ -407,36 +408,30 @@ class CanonGuard:
         return fallos
 
     # -- Fechas ----------------------------------------------------------
+    def _extraer_anios(self, oracion: str) -> list[str]:
+        """Extrae los años candidatos de una oración según ``PATRON_ANIO``."""
+        return [g1 or g2 for g1, g2 in self.PATRON_ANIO.findall(oracion)]
+
     def _auditar_fechas(self, texto: str) -> list[CanonFault]:
         fallos: list[CanonFault] = []
-        for anio, evento in self.indice.cronologia.items():
-            if anio.isdigit():
-                continue
-            # Las claves no numéricas son nombres de eventos indexados.
-            anio_canonico = str(evento)
+        for evento, anio_canonico in self.indice.anios_por_evento.items():
             for oracion in self._oraciones(texto):
-                if anio not in oracion.lower():
+                if evento not in oracion.lower():
                     continue
-                match = re.search(
-                    r"(?:año\s+)?(\d{1,4})(?:\s*d\.?\s*c\.?)?",
-                    oracion,
-                    re.IGNORECASE,
-                )
-                if match:
-                    anio_texto = match.group(1)
-                    if anio_texto != anio_canonico:
-                        fallos.append(
-                            CanonFault(
-                                tipo="fecha",
-                                descripcion=(
-                                    f"El evento '{anio}' está datado en el año {anio_canonico} "
-                                    f"en la cronología, pero el borrador lo sitúa en {anio_texto}."
-                                ),
-                                gravedad="mayor",
-                                fuente="linea_temporal/cronologia.md",
-                            )
+                candidatos = self._extraer_anios(oracion)
+                if candidatos and anio_canonico not in candidatos:
+                    fallos.append(
+                        CanonFault(
+                            tipo="fecha",
+                            descripcion=(
+                                f"El evento '{evento}' está datado en el año {anio_canonico} "
+                                f"en la cronología, pero el borrador lo sitúa en {candidatos[0]}."
+                            ),
+                            gravedad="mayor",
+                            fuente="linea_temporal/cronologia.md",
                         )
-                        break
+                    )
+                    break
         return fallos
 
     # -- Reglas ----------------------------------------------------------
@@ -551,6 +546,30 @@ class CanonGuard:
 # ----------------------------------------------------------------------
 # Helper de integración (expuesto para futura fase 3 / autopilot)
 # ----------------------------------------------------------------------
+def preauditar_nivel(
+    proyecto: str,
+    *slugs: str,
+    texto: str,
+    root_dir: Path | None = None,
+    llm_client: Any | None = None,
+) -> CanonReport:
+    """Construye el índice del proyecto y audita el texto de un nivel hoja.
+
+    Args:
+        proyecto: slug del proyecto.
+        *slugs: slugs que identifican el nivel hoja (p. ej. arco y capítulo).
+        texto: texto a auditar contra el canon.
+        root_dir: directorio raíz opcional (para tests).
+        llm_client: cliente LLM opcional para extracción semántica futura.
+
+    Example:
+        >>> preauditar_nivel("mi_obra", "001_acto_1", "001_inicio", texto="...")
+    """
+    indice = CanonIndex(proyecto, root_dir=root_dir, llm_client=llm_client)
+    guard = CanonGuard(indice)
+    return guard.auditar(texto)
+
+
 def preauditar_capitulo(
     proyecto: str,
     arco: str,
@@ -559,7 +578,7 @@ def preauditar_capitulo(
     root_dir: Path | None = None,
     llm_client: Any | None = None,
 ) -> CanonReport:
-    """Construye el índice del proyecto y audita el texto de un capítulo."""
-    indice = CanonIndex(proyecto, root_dir=root_dir, llm_client=llm_client)
-    guard = CanonGuard(indice)
-    return guard.auditar(texto)
+    """Wrapper legacy para preauditar_nivel con arco y capítulo."""
+    return preauditar_nivel(
+        proyecto, arco, capitulo, texto=texto, root_dir=root_dir, llm_client=llm_client
+    )

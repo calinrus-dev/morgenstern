@@ -1,8 +1,17 @@
 services:
   morgenstern:
     build: .
+    image: morgenstern:latest
+    container_name: morgenstern
     stdin_open: true
     tty: true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "morgen", "doctor", "--json"]
+      interval: 60s
+      timeout: 15s
+      start_period: 30s
+      retries: 3
     volumes:
       - ./.env:/home/morgen/app/.env:ro
       - ./proyectos:/home/morgen/app/proyectos
@@ -13,6 +22,8 @@ services:
       - MORGENSTERN_ROOT=/home/morgen/app
       - FFMPEG_PATH=/usr/bin/ffmpeg
       - FFPROBE_PATH=/usr/bin/ffprobe
+      - MORGENSTERN_LOG_DIR=/home/morgen/app/logs
+      - MORGENSTERN_LOG_FORMAT=text
 
 volumes:
   morgen-cache:

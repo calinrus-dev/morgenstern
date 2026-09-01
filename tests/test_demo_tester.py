@@ -23,6 +23,7 @@ async def test_ejecutar_demo_completo_mock() -> None:
         tokens_salida = 5
 
     mock_client.generate = AsyncMock(return_value=FakeRes())
+    mock_client.aclose = AsyncMock()
 
     # Mock DeliveryPipeline
     mock_pipeline = MagicMock()

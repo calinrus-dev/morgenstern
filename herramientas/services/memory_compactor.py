@@ -9,13 +9,46 @@ historial conservando los últimos mensajes de contexto inmediato.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from herramientas.api_client import LLMClient
-from herramientas.paths import ruta_chat
+from herramientas.paths import ruta_chat, ruta_memoria
+from herramientas.providers import LLMClient
+
+logger = logging.getLogger("morgenstern.memory_compactor")
+
+
+def _rol_mensaje(mensaje: dict[str, Any], default: str = "system") -> str:
+    """Lee el rol de un mensaje; tolera el formato legacy ``rol``."""
+    return str(mensaje.get("role") or mensaje.get("rol") or default)
+
+
+def _contenido_mensaje(mensaje: dict[str, Any]) -> str:
+    """Lee el contenido de un mensaje; tolera el formato legacy ``mensaje``."""
+    return str(mensaje.get("content") or mensaje.get("mensaje") or "")
+
+
+def _escritura_atomica(ruta: Path, contenido: str) -> None:
+    """Escribe texto de forma atómica (tmp en el mismo directorio + replace)."""
+    tmp = ruta.with_suffix(ruta.suffix + ".tmp")
+    tmp.write_text(contenido, encoding="utf-8")
+    tmp.replace(ruta)
+
+
+def _ruta_resumen_legacy(
+    proyecto: str,
+    arco: str,
+    capitulo: str,
+    sesion: str,
+) -> Path:
+    """Ubicación histórica de resúmenes: ``<capitulo>/memoria/resumen_<sesion>.md``."""
+    return (
+        (ruta_chat(proyecto, arco, capitulo, sesion=sesion).parent / ".." / "memoria").resolve()
+        / f"resumen_{sesion}.md"
+    )
 
 
 class MemoryCompactorError(Exception):
@@ -82,7 +115,9 @@ class MemoryCompactor:
         )
 
         # Reemplazamos el historial original in-place para que la UI vea la versión compactada.
-        historial[:] = [{"rol": "system", "mensaje": f"Resumen previo: {resumen}"}] + a_conservar
+        historial[:] = [
+            {"role": "system", "content": f"Resumen previo: {resumen}"}
+        ] + a_conservar
 
         return CompactResult(
             resumen=resumen,
@@ -96,7 +131,9 @@ class MemoryCompactor:
         if not self.llm_client:
             return self._resumen_manual(mensajes)
 
-        texto = "\n".join(f"{m.get('rol', 'system')}: {m.get('mensaje', '')}" for m in mensajes)
+        texto = "\n".join(
+            f"{_rol_mensaje(m)}: {_contenido_mensaje(m)}" for m in mensajes
+        )
         system = (
             "Eres un resumidor conciso. Resume el siguiente chat de trabajo "
             "conservando decisiones, hechos clave y tareas pendientes. "
@@ -109,6 +146,7 @@ class MemoryCompactor:
             )
             return respuesta.texto.strip()
         except Exception as exc:  # pragma: no cover - protección ante fallo de LLM
+            logger.exception("Fallo al generar resumen con LLM; usando resumen manual.")
             return f"[Error generando resumen: {exc}] " + self._resumen_manual(mensajes)
 
     @staticmethod
@@ -116,8 +154,8 @@ class MemoryCompactor:
         """Fallback si no hay LLM: lista los roles y primeros caracteres."""
         lineas = []
         for m in mensajes:
-            rol = m.get("rol", "system")
-            contenido = m.get("mensaje", "")[:80].replace("\n", " ")
+            rol = _rol_mensaje(m)
+            contenido = _contenido_mensaje(m)[:80].replace("\n", " ")
             lineas.append(f"{rol}: {contenido}...")
         return "\n".join(lineas)
 
@@ -129,18 +167,23 @@ class MemoryCompactor:
         capitulo: str,
         sesion: str,
     ) -> Path:
-        """Persiste el resumen en .agentes/memoria/resumen_<sesion>.md."""
-        ruta = ruta_chat(proyecto, arco, capitulo, sesion).parent / ".." / "memoria"
-        ruta = ruta.resolve()
+        """Persiste el resumen en ``proyectos/<slug>/.agentes/memoria/``.
+
+        La ubicación canónica es la de :func:`herramientas.paths.ruta_memoria`;
+        los resúmenes antiguos en ``<capitulo>/memoria/`` se leen como
+        fallback desde :meth:`cargar_resumen` pero nunca se migran ni borran.
+        """
+        ruta = ruta_memoria(proyecto)
         ruta.mkdir(parents=True, exist_ok=True)
         archivo = ruta / f"resumen_{sesion}.md"
-        archivo.write_text(
+        _escritura_atomica(
+            archivo,
             f"# Resumen de sesión '{sesion}'\n\n{resumen}\n",
-            encoding="utf-8",
         )
         # Guardamos metadatos para saber cuántos mensajes se resumieron.
         meta = archivo.with_suffix(".json")
-        meta.write_text(
+        _escritura_atomica(
+            meta,
             json.dumps(
                 {
                     "proyecto": proyecto,
@@ -152,12 +195,36 @@ class MemoryCompactor:
                 indent=2,
                 ensure_ascii=False,
             ),
-            encoding="utf-8",
         )
         return archivo
 
     @staticmethod
+    def cargar_resumen(
+        proyecto: str,
+        arco: str,
+        capitulo: str,
+        sesion: str = "default",
+    ) -> str | None:
+        """Carga el resumen persistido de una sesión.
+
+        Lee primero la ubicación canónica (``ruta_memoria``); si no existe,
+        usa como fallback la ubicación legacy ``<capitulo>/memoria/`` sin
+        migrar ni borrar el archivo original.
+        """
+        candidatas = [
+            ruta_memoria(proyecto) / f"resumen_{sesion}.md",
+            _ruta_resumen_legacy(proyecto, arco, capitulo, sesion),
+        ]
+        for ruta in candidatas:
+            if ruta.exists():
+                try:
+                    return ruta.read_text(encoding="utf-8")
+                except OSError as exc:
+                    logger.warning("No se pudo leer el resumen %s: %s", ruta, exc)
+        return None
+
+    @staticmethod
     def _contar_tokens(historial: list[dict[str, Any]]) -> int:
         """Estimación rápida de tokens (4 chars/token)."""
-        texto = "\n".join(str(m.get("mensaje", "")) for m in historial)
+        texto = "\n".join(_contenido_mensaje(m) for m in historial)
         return len(texto.encode("utf-8")) // 4

@@ -1,0 +1,129 @@
+"""Manejo de input y autocompletado del CLI conversacional."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+COMMANDS = [
+    "/help",
+    "/exit",
+    "/clear",
+    # Navegación (singular y plural)
+    "/project",
+    "/projects",
+    "/global",
+    "/node",
+    "/nodes",
+    "/chat",
+    "/chats",
+    "/chat list",
+    "/chat new",
+    "/chat open",
+    "/chat rename",
+    "/chat delete",
+    "/chat save",
+    "/status",
+    "/dashboard",
+    "/costs",
+    "/checkpoint",
+    "/restore",
+    "/doctor",
+    "/build",
+    "/export",
+    "/autopilot",
+    "/accept",
+    "/deny",
+    "/tools",
+    "/model",
+    "/models",
+    "/model list",
+    "/provider",
+    "/fallback",
+    "/stream",
+    "/goal",
+    "/auto",
+    "/plan",
+    "/todo",
+    "/todo list",
+    "/todo add",
+    "/todo done",
+    "/todo fail",
+    "/todo remove",
+    "/todo clear",
+    "/copy",
+    "/theme",
+    "/theme claro",
+    "/theme oscuro",
+    "/preview",
+    "/diffs",
+    "/context",
+    "/lore",
+    "/history",
+    "/save",
+    "/create project",
+    "/create arc",
+    "/create chapter",
+    "/create level",
+    "/create character",
+]
+
+# Alias de comandos: cada alias apunta al comando canónico.
+COMMAND_ALIASES: dict[str, str] = {
+    "/projects": "/project",
+    "/nodes": "/node",
+    "/chats": "/chat",
+    "/models": "/model",
+}
+
+# Tamaño máximo de contenido leído por adjunto ``@fichero``.
+ATTACHMENT_MAX_BYTES = 50 * 1024
+
+
+def read_attachment(nombre: str, base_dir: Path | None = None) -> str:
+    """Lee el contenido real de un adjunto ``@fichero`` para el contexto del agente.
+
+    La ruta puede ser absoluta o relativa a ``base_dir`` (por defecto el cwd).
+    Nunca lanza excepciones: ante un fichero inexistente, ilegible o binario
+    devuelve una nota clara para que el agente sepa que no pudo leerse.
+    """
+    header = f"--- Adjunto: {nombre} ---"
+    ruta = Path(nombre).expanduser()
+    if not ruta.is_absolute():
+        ruta = (base_dir or Path.cwd()) / ruta
+    if not ruta.is_file():
+        return f"{header}\n[No se pudo leer el adjunto: el archivo no existe]"
+    try:
+        raw = ruta.read_bytes()
+    except OSError as exc:
+        return f"{header}\n[No se pudo leer el adjunto: {exc}]"
+    truncated = len(raw) > ATTACHMENT_MAX_BYTES
+    if truncated:
+        raw = raw[:ATTACHMENT_MAX_BYTES]
+    try:
+        texto = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return f"{header}\n[Adjunto binario o con codificación no legible; contenido omitido]"
+    if truncated:
+        texto += f"\n[... contenido truncado a {ATTACHMENT_MAX_BYTES // 1024} KB ...]"
+    return f"{header}\n{texto}"
+
+
+def parse_input(text: str) -> tuple[bool, str, str, list[str]]:
+    """Parsea el texto introducido por el usuario.
+
+    Returns:
+        (es_comando, comando, argumentos, adjuntos)
+    """
+    stripped = text.strip()
+    attachments = re.findall(r"@(\S+)", stripped)
+    base = re.sub(r"@\S+", "", stripped).strip()
+
+    if base.startswith("/"):
+        parts = base.split(maxsplit=1)
+        command = parts[0].lower()
+        command = COMMAND_ALIASES.get(command, command)
+        args = parts[1] if len(parts) > 1 else ""
+        return True, command, args, attachments
+
+    return False, "", base, attachments

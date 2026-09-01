@@ -61,6 +61,16 @@ class EmbeddingClient(ABC):
     async def embed(self, textos: list[str]) -> list[list[float]]:
         """Devuelve una lista de vectores de embeddings."""
 
+    async def aclose(self) -> None:
+        """Cierra recursos de red retenidos (no-op por defecto)."""
+        return None
+
+    async def __aenter__(self) -> EmbeddingClient:
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        await self.aclose()
+
     def _normalizar(self, vectores: list[list[float]]) -> list[list[float]]:
         """Normaliza vectores a longitud unitaria para similitud coseno."""
         arr = np.array(vectores, dtype=np.float32)
@@ -85,6 +95,12 @@ class APIEmbeddingClient(EmbeddingClient):
         self.modelo = modelo or os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
         self.max_retries = max_retries or int(os.getenv("EMBEDDING_MAX_RETRIES", "3"))
         self._cliente: Any | None = None
+
+    async def aclose(self) -> None:
+        """Cierra el cliente OpenAI subyacente si fue creado."""
+        if self._cliente is not None:
+            await self._cliente.close()
+            self._cliente = None
 
     async def embed(self, textos: list[str]) -> list[list[float]]:
         if not self.api_key:
@@ -167,6 +183,10 @@ class OllamaEmbeddingClient(EmbeddingClient):
         self.modelo = modelo or os.getenv("EMBEDDING_MODEL", "nomic-embed-text")
         self.max_retries = max_retries or int(os.getenv("EMBEDDING_MAX_RETRIES", "3"))
         self._client = httpx.AsyncClient(timeout=60.0)
+
+    async def aclose(self) -> None:
+        """Cierra el cliente HTTP subyacente."""
+        await self._client.aclose()
 
     async def embed(self, textos: list[str]) -> list[list[float]]:
         if not self.base_url:

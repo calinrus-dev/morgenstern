@@ -10,8 +10,12 @@ if git diff --cached --name-only | grep -qE '\.env$'; then
     exit 1
 fi
 
-# 2. Bloquear API keys comunes en el diff
-if git diff --cached | grep -qE 'sk-[a-zA-Z0-9]{32,}|sk-ant-[a-zA-Z0-9]{32,}'; then
+# 2. Bloquear API keys comunes en las lineas anadidas del diff. Las lineas
+# eliminadas se excluyen para que siempre sea posible retirar una clave o un
+# placeholder que coincida con el patron.
+if git diff --cached --diff-filter=ACMR -U0 \
+    | grep -E '^\+' \
+    | grep -qE 'sk-[a-zA-Z0-9]{32,}|sk-ant-[a-zA-Z0-9]{32,}'; then
     echo "[FAIL] Se ha detectado una API Key expuesta en los cambios. Corrige antes de confirmar."
     exit 1
 fi

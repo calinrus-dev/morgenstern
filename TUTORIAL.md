@@ -1,6 +1,6 @@
-# Guía y Tutorial Exhaustivo — MORGENSTERN v13.0.0
+# Guía y Tutorial Exhaustivo — MORGENSTERN v13.2
 
-¡Bienvenido al manual definitivo de **MORGENSTERN**! Esta guía técnica y operativa detalla la arquitectura, el flujo de trabajo cerrado de producción y cómo explotar al máximo el potencial del monorepo tanto desde la interfaz visual (TUI), la consola (CLI) y la automatización desatendida (Autopilot).
+¡Bienvenido al manual definitivo de **MORGENSTERN**! Esta guía técnica y operativa detalla la arquitectura, el flujo de trabajo cerrado de producción y cómo explotar al máximo el potencial del monorepo desde la aplicación interactiva full-screen (TUI), el CLI headless y la automatización desatendida (Autopilot).
 
 ---
 
@@ -11,11 +11,13 @@ MORGENSTERN es un monorepo industrial diseñado para la automatización, redacci
 *   **`/herramientas/` (El Motor)**: Aloja toda la lógica de negocio reutilizable, los clientes de LLM (nativos y locales), el recuperador de contexto, la base de datos vectorial, los validadores de formato y los pipelines de renderizado final (EPUB, audio y vídeo). **Nunca contiene lore ni datos específicos de proyectos.**
 *   **`/proyectos/` (Los Búnkeres de IP)**: Cada proyecto o universo narrativo es un subdirectorio aislado. Contiene su propia cronología, personajes, arcos, borradores, checkpoints de estado, histórico de chat y presupuestos de gasto. **Ningún proyecto puede importar o depender de otro.**
 
+> **WorkSchema**: desde v13.2 el motor ya no asume la estructura fija `arcos/capitulos`. Cada proyecto define su esquema estructural (`novela`, `saga`, `manual_tecnico`, `ensayo`...) y los niveles se identifican internamente por una tupla de `slugs`. Los comandos y ejemplos de esta guía siguen usando novela por claridad, pero el mismo flujo aplica a cualquier esquema.
+
 ---
 
 ## 2. Puesta en Marcha y Configuración
 
-El motor de MORGENSTERN v13.0.0 se configura a través de variables de entorno definidas en un archivo `.env` en la raíz del proyecto.
+El motor de MORGENSTERN v13.2 se configura a través de variables de entorno definidas en un archivo `.env` en la raíz del proyecto.
 
 ### Requisitos Previos
 1. Python 3.11+.
@@ -24,15 +26,24 @@ El motor de MORGENSTERN v13.0.0 se configura a través de variables de entorno d
 
 ### Instalación automática (recomendada)
 
-Ejecuta el script de un solo clic para tu sistema operativo. Creará el entorno virtual, instalará las dependencias, descargará FFmpeg si falta, configurará el hook de pre-commit, generará `.env` desde la plantilla y ejecutará el diagnóstico:
+Ejecuta el script de un solo clic para tu sistema operativo. Creará el entorno virtual, instalará las dependencias, descargará FFmpeg si falta, configurará el hook de pre-commit, generará `.env` desde la plantilla, ejecutará el diagnóstico y **registrará los comandos `morgen` y `morgenstern` de forma global** para usarlos desde cualquier carpeta.
 
-```bash
+```powershell
 # Windows
-setup.bat
+.\setup.bat
 
 # Linux / macOS
 ./setup.sh
 ```
+
+> **Sin reiniciar PowerShell**: `setup.bat` actualiza el PATH de la sesión actual, así que `morgen` y `morgenstern` funcionan en la misma ventana inmediatamente después de terminar.
+>
+> **Desde cualquier carpeta**: los wrappers cambian automáticamente al directorio del proyecto antes de ejecutar, por lo que `.env` y los paths relativos siempre son correctos.
+>
+> **Para saltar el "Pulsa Enter" final** (útil en scripts o CI):
+> ```powershell
+> .\setup.bat -NoWait
+> ```
 
 ### Configuración asistida
 
@@ -42,15 +53,17 @@ En lugar de editar `.env` a mano, usa el asistente interactivo:
 morgen config
 ```
 
-Si prefieres la TUI, al ejecutar `morgenstern` sin configuración aparecerá un modal de bienvenida que genera `.env` y recarga el motor en caliente.
+Si prefieres el bucle interactivo, al ejecutar `morgenstern` sin configuración se lanza el asistente de bienvenida que genera `.env` y recarga el motor en caliente.
 
 ### Diagnóstico
 
-Verifica que sqlite-vec, FFmpeg y las credenciales de API configuradas funcionen correctamente:
+Verifica que sqlite-vec, FFmpeg y el proveedor de LLM activo funcionen correctamente:
 
 ```bash
 morgen doctor
 ```
+
+> **Nota**: las APIs de otros proveedores que no estén configuradas (o que contengan placeholders como `xxxxx`, `your-key`, etc.) se muestran como `SKIP`, no como fallos críticos. Solo el proveedor activo (`LLM_PROVIDER`) puede marcar el diagnóstico como fallido.
 
 ### Hooks de pre-commit
 
@@ -91,7 +104,7 @@ LLM_LOCAL_FALLBACK_ENABLED=false
 # Presupuesto diario de LLM en USD (0.0 para bloquear todo gasto, vacío para ilimitado)
 LLM_DAILY_BUDGET_LIMIT=5.0
 
-# Feature Flags de v13.0.0
+# Feature Flags de v13.2
 MORGENSTERN_USE_SQLITE_VEC=true
 MORGENSTERN_USE_MULTI_AGENT_AUDIT=true
 
@@ -113,6 +126,16 @@ EMBEDDING_PROVIDER=openai
 EMBEDDING_MODEL=text-embedding-3-small
 EMBEDDING_MAX_RETRIES=3
 OLLAMA_BASE_URL=http://localhost:11434
+
+# Normalización tipográfica automática en generación de borradores
+MORGENSTERN_AUTO_TYPO_FIX=true
+
+# Mastering de audio (loudnorm + fades); desactivar para renderizado rápido
+TTS_SKIP_MASTERING=false
+
+# Metadatos EPUB por defecto (sobrescribibles por CLI o config_export.json)
+MORGENSTERN_EPUB_EDITORIAL=Morgenstern Press
+MORGENSTERN_EPUB_DERECHOS=© 2026 Morgenstern
 ```
 
 ### Docker (opcional)
@@ -140,7 +163,7 @@ graph TD
 ```
 
 ### Paso 1: Inicialización de Estructuras (Bricks)
-Nunca se crean carpetas a mano. Se utiliza el generador generativo `bricks.py` (o comandos equivalentes en la TUI):
+Nunca se crean carpetas a mano. Se utiliza el generador generativo `bricks.py` (o comandos equivalentes en la CLI):
 1.  **Crear el Proyecto (IP) de forma interactiva** (recomendado para nuevos usuarios):
     ```bash
     python herramientas/bricks.py init
@@ -161,6 +184,14 @@ Nunca se crean carpetas a mano. Se utiliza el generador generativo `bricks.py` (
     ```bash
     python herramientas/bricks.py personaje mi_novela "Vlad Tenebris" --rol "protagonista" --esencia "nigromante"
     ```
+
+> **Otras estructuras**: el mismo flujo funciona para cualquier `WorkSchema`. Por ejemplo, un manual técnico de tres niveles (`partes/capitulos/secciones`):
+> ```bash
+> python herramientas/bricks.py init mi_manual --tipo_obra manual_tecnico --nombre "Python Avanzado"
+> python herramientas/bricks.py parte mi_manual --titulo "I. Fundamentos"
+> python herramientas/bricks.py capitulo mi_manual 001_fundamentos --titulo "Iteradores"
+> python herramientas/bricks.py seccion mi_manual 001_fundamentos 001_iteradores --titulo "Generadores"
+> ```
 
 ---
 
@@ -192,45 +223,55 @@ Cuando se activa `MORGENSTERN_USE_MULTI_AGENT_AUDIT=true`, el capítulo generado
 
 ### Paso 4: Control de Staging, Rollbacks e Inyección Quirúrgica
 *   **Aislamiento**: Todo lo generado vive en `staging` (`ArtifactService`). Nunca se sobreescribe el trabajo anterior sin supervisión.
-*   **Reversión (`/revert`)**: Si el usuario rechaza manualmente un borrador en staging o desea volver atrás, el comando `/revert <task_id>` en la TUI archiva la versión fallida y restaura la versión previa generando una nueva iteración.
+*   **Reversión (`/revert`)**: Si el usuario rechaza manualmente un borrador en staging o desea volver atrás, el comando `/revert <task_id>` en la terminal archiva la versión fallida y restaura la versión previa generando una nueva iteración.
 *   **Inyección Quirúrgica (`client_injector.py`)**: Si el cliente o editor solicita cambios precisos (especificados en `cambios_cliente.txt`), el inyector no regenera el texto completo desde cero. Aplica una modificación quirúrgica preservando el ritmo y la continuidad del resto del texto.
 
 ---
 
 ### Paso 5: El Pipeline de Entrega (`DeliveryPipeline`)
 Una vez completados los capítulos de un arco narrativo, el pipeline final de distribución los exporta a formatos comerciales de forma automatizada:
-1.  **EPUB**: Convierte el Markdown en XHTML estructurado, inyecta portadas, metadatos, hojas de estilo CSS personalizadas e índice dinámico.
-2.  **Audio (Audiolibro TTS)**:
+1.  **Normalización tipográfica** (`typo_fixer.py`): comillas `«»`, elipsis `…`, em-dashes `—` y espacios irregulares se corrigen antes de exportar.
+2.  **Validación previa**: si `MORGENSTERN_USE_CANON_GUARD=true` o `MORGENSTERN_USE_MULTI_AGENT_AUDIT=true`, el pipeline valida el proyecto antes de renderizar. Fallos críticos abortan la exportación salvo que se use `--skip-validacion`.
+3.  **EPUB**: Convierte el Markdown en XHTML estructurado, inyecta portadas, metadatos ricos (serie, tomo, editorial, ISBN, derechos, fecha), hojas de estilo CSS personalizadas y un índice jerárquico por arcos.
+4.  **Audio (Audiolibro TTS)**:
     - Lee el manuscrito final y detecta quién habla en cada línea de diálogo.
-    - Asigna voces diferenciadas (p. ej., una voz femenina para narrador, masculina para un guerrero) basándose en las fichas del personaje o en un mapa de voces manual.
+    - Asigna voces diferenciadas basándose en las fichas del personaje o en un mapa de voces manual.
     - Renderiza en local mediante `kokoro-82M` vía ONNX en fragmentos seguros y los concatena sin clics ni ruido.
-3.  **Vídeo (Promo Trailer)**: Combina los archivos de audio con bucles de vídeo promocionales (loops visuales) en una pista sincronizada utilizando FFmpeg.
-4.  **Caché Incremental (`ManifestManager`)**: Al exportar, se guarda una caché de firmas SHA-256 de las fuentes. Si el capítulo no ha sufrido cambios desde la última compilación, **se salta el renderizado**, ahorrando hasta el 100% de coste computacional.
+    - Cada capítulo WAV se masteriza con `loudnorm` (-16 LUFS) y fades. Desactiva con `TTS_SKIP_MASTERING=true`.
+5.  **Vídeo (Promo Trailer)**: Combina audio con bucles visuales en una pista sincronizada con FFmpeg y genera un subtítulo `.srt` aproximado.
+6.  **Caché Incremental (`ManifestManager`)**: Al exportar, se guarda una caché de firmas SHA-256 de las fuentes. Si el capítulo no ha sufrido cambios desde la última compilación, **se salta el renderizado**, ahorrando hasta el 100% de coste computacional.
 
 ---
 
 ## 4. Interfaces de Control
 
-### La TUI (Interfaz de Terminal de Textual)
-Se ejecuta mediante `morgenstern`, `morgen-tui` o `python herramientas/tui/app.py`. Dispone de las siguientes consolas:
-*   **Splash & Onboarding**: Introducción y configuración guiada interactiva. Si no existe `.env` o no tiene proveedor LLM configurado, se muestra primero un modal de setup que genera el archivo y recarga el motor en caliente.
-*   **Chat Console**: Consola conversacional interactiva con soporte para comandos de barra (Slash commands):
-    - Escribe cualquier mensaje sin `/` para hablar con el agente.
-    - Pulsa `/` para abrir la **paleta de comandos**: navega con las flechas, escribe para filtrar y `Enter` para ejecutar.
-    - `/help`: Muestra una ayuda agrupada por áreas de trabajo con separadores y atajos.
-    - `/info` y `/prueba`: Muestran el estado del sistema o ejecutan un test de integración completo con Kimi y pipelines.
-    - `/sesiones`: Abre el selector visual interactivo de sesiones del chat (cargar, crear, borrar).
-    - `/adjuntar`: Adjunta un archivo local de forma asíncrona mediante el explorador nativo con borrado atómico.
-    - `/system`: Abre un editor modal para editar el system prompt del proyecto (o global).
-    - `/stream <mensaje>`: Inicia un chat interactivo consumiendo tokens en tiempo real.
-    - El **Context Shield** protege automáticamente contra el desbordamiento de la ventana de contexto del LLM, resumiendo o truncando el historial cuando es necesario.
-    - `/revert <task_id>`: Revierte de forma controlada el artefacto de staging seleccionado.
-    - `/exportar [capitulo|arco|obra] [epub|markdown]`: Exporta el alcance seleccionado a EPUB o Markdown. Si omites el alcance, se infiere del nodo activo.
-    - `/tema`, `/reload`, `/guardar`, `/compactar`, `/limpiar_chat`: utilidades de interfaz y sesión.
-*   **Dashboard Screen**: Gráficos e indicadores visuales de progreso, palabras escritas, tokens consumidos y gasto acumulado en USD. También muestra el presupuesto diario (`LLM_DAILY_BUDGET_LIMIT`) y frena automáticamente si se supera.
+### El bucle interactivo (Interactive CLI)
+Se ejecuta mediante `morgenstern` o `morgen-tui`. Es una interfaz full-screen estilo terminal moderna (Claude/Kimi Code): header superior, área de chat scrollable, separadores, input persistente abajo (`morgenstern ❯ `) y una **statusline inferior** oscura con modo/modelo/cwd/git/tokens.
+
+*   **Arranque**: Si no existe `.env` o no tiene proveedor LLM configurado, se lanza el asistente de configuración interactivo, genera el archivo y recarga el motor en caliente.
+*   **Atajos**: `Ctrl+P` abre el menú de proyectos, `Ctrl+S` el de sesiones, `Ctrl+N` el de creación y `Ctrl+O` la paleta de comandos slash. `Esc` cierra cualquier menú flotante.
+*   **Autocompletado**: Escribe `/` en el input para ver los comandos slash disponibles; filtra escribiendo más texto.
+*   **Chat con streaming**: Cualquier texto sin `/` va al agente de chat. Los tokens de razonamiento `<think>` se muestran en gris tenue y la respuesta final aparece justo debajo. El agente responde siempre, con o sin proyecto activo.
+*   **Comandos clave**:
+    - `/help`, `/guia`: ayuda y guía rápida.
+    - `/info`, `/prueba`: estado del sistema y test de integración.
+    - `/pricing`, `/proveedores`: precios y estado de proveedores LLM.
+    - `/sesiones`, `/chat listar/cargar/nuevo/borrar`: gestión de sesiones de chat.
+    - `/adjuntar`: adjunta un archivo local al chat.
+    - `/system`: edita el system prompt del proyecto (o global) desde stdin.
+    - `/cd <proyecto> [arco] [capitulo]`: cambia el contexto activo.
+    - `/find <patrón>`: busca y activa proyectos, arcos o capítulos.
+    - `/redactar`, `/auditar`, `/validar`, `/compilar`, `/audio`, `/video`, `/inyectar`, `/exportar`: pipelines de producción.
+    - `/plan`, `/auto`, `/stop`: planificador y piloto automático.
+    - `/artefactos`, `/aceptar`, `/denegar`, `/modificar`, `/revert`: gestión de staging.
+    - `/status`, `/costes`, `/dashboard`: métricas de producción.
+    - `/clear`, `/reload`, `/guardar`, `/compactar`, `/limpiar_chat`, `/tema`: utilidades de sesión.
+    - `/exit` o `/quit`: salir.
+*   **Context Shield**: protege automáticamente la ventana de contexto del LLM, resumiendo o truncando el historial cuando es necesario.
 
 ### La CLI Headless (Línea de Comandos)
-Perfecto para integración en servidores CI/CD:
+Perfecto para integración en servidores CI/CD. El CLI respeta el esquema estructural de cada proyecto (novela, saga, manual técnico, ensayo...).
+
 *   **Configurar entorno**:
     ```bash
     morgen config
@@ -243,6 +284,21 @@ Perfecto para integración en servidores CI/CD:
     ```bash
     morgen prueba
     ```
+*   **Crear un proyecto**:
+    ```bash
+    morgen init --slug mi_novela --nombre "Mi Novela" --tipo-obra novela --esquema novela
+    ```
+*   **Crear estructura y personajes**:
+    ```bash
+    morgen create --proyecto mi_novela --tipo arco --slug acto_1 --titulo "Acto I"
+    morgen create --proyecto mi_novela --tipo capitulo --slug inicio --titulo "Inicio" \
+      --padre 001_acto_1
+    morgen create --proyecto mi_novela --tipo personaje --slug vlad --titulo "Vlad" --rol protagonista
+    ```
+*   **Ver estado del proyecto**:
+    ```bash
+    morgen status --proyecto mi_novela
+    ```
 *   **Construir Capítulos**:
     ```bash
     morgen build --proyecto mi_novela --arco 001_acto_1 --capitulo 001_inicio
@@ -254,6 +310,22 @@ Perfecto para integración en servidores CI/CD:
 *   **Compilar y Exportar Distribución**:
     ```bash
     morgen export --proyecto mi_novela --formato epub,audio,video
+    ```
+
+    Con metadatos EPUB ricos:
+    ```bash
+    morgen export \
+      --proyecto mi_novela \
+      --titulo "El Misterio de Morgenstern" \
+      --autor "A. N. Ónimo" \
+      --descripcion "Una novela de fantasía oscura." \
+      --serie "Saga Morgenstern" \
+      --numero-tomo 1 \
+      --editorial "Morgenstern Press" \
+      --isbn "978-3-16-148410-0" \
+      --derechos "© 2026 Morgenstern" \
+      --fecha-publicacion 2026-07-08 \
+      --formato epub
     ```
 
 ### Defensas Nivel Dios
@@ -271,3 +343,18 @@ MORGENSTERN incluye mecanismos de autoprotección avanzados:
 1.  **Estructuración Numérica**: Todos los arcos, capítulos y personajes **deben** empezar con prefijo numérico de tres cifras (ej. `001_genesis`, `002_el_vuelo`).
 2.  **Guiones Largos**: Los diálogos literarios en español deben abrir siempre con raya larga (`—`) pegada a la primera palabra y usar rayas para delimitar incisos (ej. `—Hola —dijo él—. ¿Cómo estás?`).
 3.  **Variables de Fallback**: Mantén siempre una instancia de Ollama corriendo en local. Si la API principal de Kimi o OpenAI excede su cuota o cae, MORGENSTERN conmutará de forma automática y transparente al motor local para no detener la cola de producción.
+
+---
+
+## 6. Checklist de Producción
+
+Antes de declarar el motor listo para desplegar o entregar, ejecuta:
+
+```bash
+morgen doctor --json
+pytest tests -q
+ruff check herramientas tests
+mypy herramientas --ignore-missing-imports --python-version 3.12
+```
+
+Todos los checks deben terminar sin errores.

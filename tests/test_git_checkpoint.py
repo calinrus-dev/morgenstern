@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from herramientas.services.git_checkpoint import GitCheckpointError, GitCheckpointService
+from herramientas.services import GitCheckpointError, GitCheckpointService
 
 
 @pytest.fixture
@@ -92,3 +92,37 @@ def test_gitignore_en_proyecto_no_se_rastrea(servicio: GitCheckpointService) -> 
     status = servicio._git(["status", "--porcelain"])
     assert ".agentes/" not in status.stdout
     assert "mundo/lore.md" in status.stdout or status.stdout == ""
+
+
+def test_gc_preview_mantiene_ultimos_n(servicio: GitCheckpointService) -> None:
+    for i in range(5):
+        (servicio.ruta_proyecto / f"f{i}.md").write_text(f"v{i}\n", encoding="utf-8")
+        servicio.checkpoint(f"commit {i}")
+
+    preview = servicio.gc(retencion_dias=0, max_checkpoints=2, dry_run=True)
+    assert len(preview["mantenidos"]) == 2
+    assert len(preview["eliminados"]) == 3
+    assert preview["commit_corte"] is not None
+
+
+def test_gc_no_ejecuta_sin_criterios(servicio: GitCheckpointService) -> None:
+    servicio.checkpoint("unico")
+    with pytest.raises(GitCheckpointError):
+        servicio.gc(retencion_dias=0, max_checkpoints=0, dry_run=True)
+
+
+def test_gc_aborta_con_cambios_no_commiteados(servicio: GitCheckpointService) -> None:
+    servicio.checkpoint("primero")
+    (servicio.ruta_proyecto / "nuevo.md").write_text("cambio\n", encoding="utf-8")
+    with pytest.raises(GitCheckpointError):
+        servicio.gc(dry_run=False, force=False)
+
+
+def test_gc_elimina_historia_antigua(servicio: GitCheckpointService) -> None:
+    for i in range(5):
+        (servicio.ruta_proyecto / f"f{i}.md").write_text(f"v{i}\n", encoding="utf-8")
+        servicio.checkpoint(f"commit {i}")
+
+    assert len(servicio.listar_checkpoints()) == 5
+    servicio.gc(retencion_dias=0, max_checkpoints=2, dry_run=False)
+    assert len(servicio.listar_checkpoints()) == 2

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from herramientas.services.slash_command_dispatcher import SlashCommandDispatcher
+from herramientas.services import SlashCommandDispatcher
 
 
 class FakeApp:

@@ -9,17 +9,20 @@ tool calling nativo (OpenAI/Kimi/Anthropic), tool calling emulado
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from herramientas.api_client import CompositeLLMClient, LLMClient
+from herramientas.providers import CompositeLLMClient, LLMClient
 from herramientas.services.budget_guard import BudgetExceededError
 from herramientas.services.context_shield import ContextShield
-from herramientas.services.models import CostSnapshot
-from herramientas.services.tool_registry import ToolRegistry
+from herramientas.services.models import CostSnapshot, HumanConfirmationRequiredError
+from herramientas.services.telemetry import get_collector
+from herramientas.services.tooling.registry import ToolRegistryLike
 
 logger = logging.getLogger("morgenstern.agent_loop")
 
@@ -37,29 +40,16 @@ class AgentResult:
     cost: CostSnapshot = field(default_factory=CostSnapshot)
     historial: list[dict[str, Any]] = field(default_factory=list)
     pensamientos: list[str] = field(default_factory=list)
+    pending_confirmation: dict[str, Any] | None = None
 
 
-def extraer_comando_jaula(texto_llm: str) -> dict[str, Any] | None:
-    """
-    Parche de seguridad v2.0.1.
-
-    Busca el patrón ``TOOL:`` y extrae el JSON aislado ignorando metatexto
-    descriptivo o bloques de código que el modelo haya podido añadir.
-    """
-    indice = texto_llm.find("TOOL:")
-    if indice == -1:
-        return None
-
-    # Localiza el inicio del objeto JSON balanceando llaves.
-    inicio = texto_llm.find("{", indice)
-    if inicio == -1:
-        return None
-
+def _extraer_json_balanceado(texto: str, inicio: int) -> str | None:
+    """Extrae el primer objeto JSON balanceado a partir de ``inicio``."""
     profundidad = 0
     dentro_cadena = False
     escape = False
-    for i in range(inicio, len(texto_llm)):
-        char = texto_llm[i]
+    for i in range(inicio, len(texto)):
+        char = texto[i]
         if dentro_cadena:
             if escape:
                 escape = False
@@ -76,37 +66,74 @@ def extraer_comando_jaula(texto_llm: str) -> dict[str, Any] | None:
         elif char == "}":
             profundidad -= 1
             if profundidad == 0:
-                json_puro = texto_llm[inicio : i + 1]
-                try:
-                    parsed = json.loads(json_puro)
-                except json.JSONDecodeError:
-                    logging.error("[-] JSON deforme detectado en el comando emulado del agente.")
-                    return None
-                if isinstance(parsed, dict):
-                    return parsed
-                return None
-
-    logging.error("[-] JSON deforme detectado en el comando emulado del agente.")
+                return texto[inicio : i + 1]
     return None
+
+
+def _parsear_json_comando(json_puro: str) -> dict[str, Any] | None:
+    """Parsea una cadena JSON y devuelve un dict o None si no es válido."""
+    try:
+        parsed = json.loads(json_puro)
+    except json.JSONDecodeError:
+        logger.error("JSON deforme detectado en el comando emulado del agente.")
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def extraer_comando_jaula(texto_llm: str) -> dict[str, Any] | None:
+    """
+    Parche de seguridad v2.0.1.
+
+    Busca el patrón ``TOOL:`` y extrae el JSON aislado ignorando metatexto
+    descriptivo o bloques de código que el modelo haya podido añadir.
+    """
+    indice = texto_llm.find("TOOL:")
+    if indice == -1:
+        return None
+
+    inicio = texto_llm.find("{", indice)
+    if inicio == -1:
+        return None
+
+    json_puro = _extraer_json_balanceado(texto_llm, inicio)
+    if json_puro is None:
+        logger.error("JSON deforme detectado en el comando emulado del agente.")
+        return None
+    return _parsear_json_comando(json_puro)
+
+
+def _normalizar_mensaje(mensaje: dict[str, Any]) -> dict[str, Any]:
+    """Normaliza un mensaje al esquema canónico ``role``/``content``.
+
+    El formato legacy (``rol``/``mensaje``) se acepta en lectura: se copian
+    sus valores a las claves canónicas y se eliminan las antiguas.
+    """
+    normalizado = dict(mensaje)
+    if "role" not in normalizado and "rol" in normalizado:
+        normalizado["role"] = normalizado.pop("rol")
+    else:
+        normalizado.pop("rol", None)
+    if "content" not in normalizado and "mensaje" in normalizado:
+        normalizado["content"] = normalizado.pop("mensaje")
+    else:
+        normalizado.pop("mensaje", None)
+    return normalizado
 
 
 class AgentLoop:
     """Orquesta llamadas al LLM con capacidad de invocar herramientas."""
 
-    TOOL_PATTERN = re.compile(r"TOOL:\s*(\{.*?\})", re.DOTALL)
-
     def __init__(
         self,
         llm_client: LLMClient,
         system_prompt: str,
-        tool_registry: ToolRegistry,
+        tool_registry: ToolRegistryLike,
         max_steps: int = 5,
         llm_client_fallback: LLMClient | None = None,
     ) -> None:
         if llm_client_fallback is not None:
             llm_client = CompositeLLMClient(primario=llm_client, fallback=llm_client_fallback)
         self.llm_client = llm_client
-        self.llm_client_fallback = None
         self.system_prompt = system_prompt
         self.tool_registry = tool_registry
         self.max_steps = max(max_steps, 1)
@@ -120,32 +147,99 @@ class AgentLoop:
         self,
         user_message: str,
         context_lines: list[str] | None = None,
+        on_token: Callable[[str, str], Awaitable[None] | None] | None = None,
+        history: list[dict[str, Any]] | None = None,
     ) -> AgentResult:
-        """Ejecuta el bucle del agente y devuelve el resultado final."""
+        """Ejecuta el bucle del agente y devuelve el resultado final.
+
+        Args:
+            user_message: mensaje actual del usuario.
+            context_lines: líneas de contexto adicionales (proyecto, nodo, etc.).
+            on_token: callback opcional de streaming.
+            history: mensajes previos de la conversación; se protegen con
+                :class:`ContextShield` para no desbordar la ventana del modelo.
+        """
         cost = CostSnapshot()
         self._pensamientos.clear()
-        historial = self._construir_historial(user_message, context_lines or [])
+        historial = self._construir_historial(
+            user_message, context_lines or [], history or []
+        )
         ultimo_texto_asistente = ""
 
-        for pasos in range(1, self.max_steps + 1):
-            continuar = await self.procesar_iteracion_agente(historial, cost)
-            ultimo_texto_asistente = self._ultimo_texto_asistente(historial)
-            if not continuar:
-                return AgentResult(
-                    texto=ultimo_texto_asistente,
-                    pasos=pasos,
-                    cost=cost,
-                    historial=historial,
-                    pensamientos=list(self._pensamientos),
-                )
+        try:
+            for pasos in range(1, self.max_steps + 1):
+                continuar = await self.procesar_iteracion_agente(historial, cost)
+                ultimo_texto_asistente = self._ultimo_texto_asistente(historial)
+                if not continuar:
+                    result = AgentResult(
+                        texto=ultimo_texto_asistente,
+                        pasos=pasos,
+                        cost=cost,
+                        historial=historial,
+                        pensamientos=list(self._pensamientos),
+                    )
+                    if on_token is not None:
+                        await self._stream_result(result, on_token)
+                    return result
+        except HumanConfirmationRequiredError as exc:
+            result = AgentResult(
+                texto=(
+                    f"He preparado un borrador/auditoría en el artefacto "
+                    f"'{exc.task_id}'. Revisa el preview y confirma para aplicarlo."
+                ),
+                pasos=self.max_steps,
+                cost=cost,
+                historial=historial,
+                pensamientos=list(self._pensamientos),
+                pending_confirmation={
+                    "tool_name": exc.tool_name,
+                    "task_id": exc.task_id,
+                    "preview": exc.preview,
+                    "arguments": exc.arguments,
+                },
+            )
+            if on_token is not None:
+                await self._stream_result(result, on_token)
+            return result
 
-        return AgentResult(
+        result = AgentResult(
             texto=ultimo_texto_asistente,
             pasos=self.max_steps,
             cost=cost,
             historial=historial,
             pensamientos=list(self._pensamientos),
         )
+        if on_token is not None:
+            await self._stream_result(result, on_token)
+        return result
+
+    async def _stream_result(
+        self,
+        result: AgentResult,
+        on_token: Callable[[str, str], Awaitable[None] | None],
+    ) -> None:
+        """Reproduce el resultado final token a token para dar sensación de streaming."""
+        pensamiento = "\n\n".join(result.pensamientos) if result.pensamientos else ""
+        texto_limpio = re.sub(
+            r"<think>.*?</think>", "", result.texto or "", flags=re.DOTALL
+        ).strip()
+
+        if pensamiento:
+            acumulado = ""
+            for palabra in pensamiento.split():
+                acumulado = f"{acumulado} {palabra}".strip()
+                maybe_coro = on_token("", acumulado)
+                if maybe_coro is not None:
+                    await maybe_coro
+                await asyncio.sleep(0.01)
+
+        acumulado = ""
+        for palabra in texto_limpio.split():
+            acumulado = f"{acumulado} {palabra}".strip()
+            maybe_coro = on_token(acumulado, pensamiento)
+            if maybe_coro is not None:
+                await maybe_coro
+            await asyncio.sleep(0.01)
 
     async def procesar_iteracion_agente(
         self,
@@ -167,14 +261,6 @@ class AgentLoop:
             )
         except BudgetExceededError:
             raise
-        except Exception as exc:
-            if self.llm_client_fallback is None:
-                raise
-            logger.warning("LLM primario falló (%s); usando fallback local.", exc)
-            respuesta_api = await self.llm_client_fallback.llamar_llm_nativo(
-                mensajes=historial_mensajes,
-                esquema_tools=esquema,
-            )
 
         if respuesta_api.pensamiento:
             self._pensamientos.append(respuesta_api.pensamiento)
@@ -184,7 +270,15 @@ class AgentLoop:
                 tokens_in=respuesta_api.tokens_entrada,
                 tokens_out=respuesta_api.tokens_salida,
                 coste_usd=0.0,
+                tokens_reasoning=respuesta_api.tokens_razonamiento,
             )
+
+        get_collector().record_llm_call(
+            tokens_in=respuesta_api.tokens_entrada,
+            tokens_out=respuesta_api.tokens_salida,
+            tokens_reasoning=respuesta_api.tokens_razonamiento,
+            modelo=respuesta_api.modelo,
+        )
 
         # 1. Tool Calling nativo.
         if respuesta_api.tool_calls:
@@ -199,8 +293,16 @@ class AgentLoop:
             )
             for tool_call in respuesta_api.tool_calls:
                 nombre_tool = tool_call["function"]["name"]
-                argumentos = json.loads(tool_call["function"]["arguments"])
-                observacion = await self.tool_registry.execute(nombre_tool, argumentos)
+                raw_arguments = tool_call["function"]["arguments"]
+                try:
+                    argumentos = json.loads(raw_arguments)
+                except json.JSONDecodeError as exc:
+                    observacion = {
+                        "ok": False,
+                        "error": f"Argumentos de tool inválidos: {exc}",
+                    }
+                else:
+                    observacion = await self.tool_registry.execute(nombre_tool, argumentos)
 
                 historial_mensajes.append(
                     {
@@ -234,25 +336,30 @@ class AgentLoop:
         return False
 
     def _construir_historial(
-        self, user_message: str, context_lines: list[str]
+        self,
+        user_message: str,
+        context_lines: list[str],
+        history: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        """Construye el historial inicial de mensajes con contexto y esquema."""
+        """Construye el historial inicial con system, mensajes previos y usuario."""
         system_content = f"{self.system_prompt}\n\n{self.tool_registry.renderizar_esquema()}"
         user_content_parts: list[str] = []
         if context_lines:
             user_content_parts.append("Contexto activo:\n" + "\n".join(context_lines))
         user_content_parts.append(f"Usuario: {user_message}")
-        return [
+        mensajes: list[dict[str, Any]] = [
             {"role": "system", "content": system_content},
-            {"role": "user", "content": "\n\n".join(user_content_parts)},
         ]
+        mensajes.extend(_normalizar_mensaje(m) for m in history)
+        mensajes.append({"role": "user", "content": "\n\n".join(user_content_parts)})
+        return mensajes
 
     @staticmethod
     def _ultimo_texto_asistente(historial: list[dict[str, Any]]) -> str:
         """Devuelve el último mensaje de rol assistant del historial."""
         for mensaje in reversed(historial):
-            if mensaje.get("role") == "assistant":
-                content = mensaje.get("content", "")
+            if (mensaje.get("role") or mensaje.get("rol")) == "assistant":
+                content = mensaje.get("content", mensaje.get("mensaje", ""))
                 return str(content)
         return ""
 

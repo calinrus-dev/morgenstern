@@ -16,6 +16,12 @@ proyectos/*/distribucion/
 proyectos/*/.agentes/memoria/
 proyectos/*/.agentes/staging/
 proyectos/*/.agentes/checkpoints/
+proyectos/*/.agentes/pending_diffs/
+proyectos/*/.git/
+demo/
+cache/
+logs/
+modelos/
 __pycache__/
 *.py[cod]
 *$py.class

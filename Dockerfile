@@ -1,9 +1,11 @@
 FROM python:3.11-slim
 
-# Evitar prompts interactivos de apt.
+# Evitar prompts interactivos de apt y mejorar comportamiento de Python.
 ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
 
-# Instalar dependencias del sistema: FFmpeg, compiladores, SQLite y Git.
+# Dependencias del sistema: FFmpeg, compiladores, SQLite y Git.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     ffprobe \
@@ -27,14 +29,20 @@ RUN pip install --no-cache-dir -e ".[audio]"
 COPY herramientas/ ./herramientas/
 COPY proyectos/ ./proyectos/
 
-# Ajustar permisos y cambiar al usuario no-root.
-RUN chown -R morgen:morgen /home/morgen/app
-USER morgen
+# Asegurar que los directorios de runtime existan y pertenezcan al usuario.
+RUN mkdir -p logs cache modelos/tts \
+    && chown -R morgen:morgen /home/morgen/app
 
 # Variables de entorno por defecto para el contenedor.
 ENV MORGENSTERN_ROOT=/home/morgen/app
 ENV FFMPEG_PATH=/usr/bin/ffmpeg
 ENV FFPROBE_PATH=/usr/bin/ffprobe
+
+# Healthcheck basado en el diagnostico del CLI.
+HEALTHCHECK --interval=60s --timeout=15s --start-period=30s --retries=3 \
+    CMD morgen doctor --json >/dev/null || exit 1
+
+USER morgen
 
 ENTRYPOINT ["morgen"]
 CMD ["doctor"]

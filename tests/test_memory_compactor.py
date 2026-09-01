@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from herramientas import paths as paths_mod
-from herramientas.api_client import LLMClient, RespuestaLLM
+from herramientas.providers import LLMClient, RespuestaLLM
 from herramientas.services import MemoryCompactor
 
 
@@ -86,8 +86,8 @@ async def test_compactar_modifica_historial(tmp_proyecto):
         sesion="default",
     )
     assert len(historial) == 2
-    assert historial[0]["rol"] == "system"
-    assert "Resumen" in historial[0]["mensaje"]
+    assert historial[0]["role"] == "system"
+    assert "Resumen" in historial[0]["content"]
     assert historial[1]["mensaje"] == "Reciente"
 
 

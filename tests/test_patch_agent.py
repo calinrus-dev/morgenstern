@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from herramientas.api_client import MockLLMClient
-from herramientas.services.patch_agent import PatchAgent, PatchAgentError
+from herramientas.providers import MockLLMClient
+from herramientas.services import PatchAgent, PatchAgentError
 
 
 def _parche_json(ubicacion: str, reemplazo: str, justificacion: str = "corrección") -> str:

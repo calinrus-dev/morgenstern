@@ -61,7 +61,10 @@ class VectorStore:
         """Abre o reutiliza la conexión SQLite con la extensión cargada."""
         if self._db is None:
             self.ruta_db.parent.mkdir(parents=True, exist_ok=True)
-            self._db = sqlite3.connect(str(self.ruta_db))
+            # check_same_thread=False: el recuperador mueve el I/O pesado a
+            # asyncio.to_thread y la conexión puede usarse desde otro hilo.
+            # El acceso está serializado por el llamador (una corrutina).
+            self._db = sqlite3.connect(str(self.ruta_db), check_same_thread=False)
             self._db.enable_load_extension(True)
             sqlite_vec.load(self._db)
             self._db.enable_load_extension(False)
@@ -69,12 +72,12 @@ class VectorStore:
 
     def indexar(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
         """Reconstruye las tablas vectoriales con los chunks y embeddings dados."""
+        if len(chunks) != len(embeddings):
+            raise VectorStoreError("chunks y embeddings deben tener la misma longitud")
+
         if not chunks or not embeddings:
             self.limpiar()
             return
-
-        if len(chunks) != len(embeddings):
-            raise VectorStoreError("chunks y embeddings deben tener la misma longitud")
 
         dimension = self.dimension or len(embeddings[0])
         db = self._conectar()
@@ -126,17 +129,16 @@ class VectorStore:
         return dict(rows) == hashes
 
     def limpiar(self, db: sqlite3.Connection | None = None) -> None:
-        """Elimina las tablas vectoriales."""
-        cerrar = False
-        if db is None:
-            db = self._conectar()
-            cerrar = True
+        """Elimina las tablas vectoriales.
+
+        Nunca cierra la conexión: el ciclo de vida de ``self._db`` se gestiona
+        exclusivamente con :meth:`close` (o el context manager), para que el
+        estado de la conexión sea consistente tras cada operación.
+        """
+        db = db if db is not None else self._conectar()
         db.execute("DROP TABLE IF EXISTS vec_chunks")
         db.execute("DROP TABLE IF EXISTS chunks")
         db.commit()
-        if cerrar and self._db is not None:
-            self._db.close()
-            self._db = None
 
     @staticmethod
     def _tabla_existe(db: sqlite3.Connection, nombre: str) -> bool:

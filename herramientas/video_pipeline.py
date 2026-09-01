@@ -12,10 +12,14 @@ import contextlib
 import logging
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
 from herramientas import config
+from herramientas.media_validator import MediaValidator
+from herramientas.subtitles import texto_a_srt
+from herramientas.utils.hash_utils import SourceHasher
 
 logger = logging.getLogger("morgenstern.video")
 
@@ -26,6 +30,13 @@ VIDEO_WIDTH = int(os.getenv("VIDEO_WIDTH", "1920"))
 VIDEO_HEIGHT = int(os.getenv("VIDEO_HEIGHT", "1080"))
 VIDEO_FPS = int(os.getenv("VIDEO_FPS", "30"))
 VIDEO_BITRATE = os.getenv("VIDEO_BITRATE", "8M")
+VIDEO_MAX_RETRIES = int(os.getenv("VIDEO_MAX_RETRIES", "3"))
+VIDEO_RETRY_BACKOFF = float(os.getenv("VIDEO_RETRY_BACKOFF", "2.0"))
+VIDEO_VALIDATE_OUTPUT = os.getenv("VIDEO_VALIDATE_OUTPUT", "true").lower() in {
+    "1",
+    "true",
+    "yes",
+}
 
 
 class PipelineVideo:
@@ -81,6 +92,50 @@ class PipelineVideo:
         )
         return float(resultado.stdout.strip())
 
+    def hash_fuentes(self) -> str:
+        """Devuelve una huella de todo lo que altera el vídeo resultante.
+
+        Incluye el audio, el loop visual, los parámetros de codificación y la
+        versión de FFmpeg, invalidando la caché ante cualquier cambio real.
+        """
+        audio = self.audio or self._detectar_audio_principal()
+        loop = self._elegir_loop() if audio and audio.exists() else None
+        version_ffmpeg = ""
+        try:
+            version_ffmpeg = (
+                subprocess.run(
+                    [FFMPEG_PATH, "-version"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                .stdout.splitlines()[0]
+                .strip()
+            )
+        except Exception:
+            version_ffmpeg = "unknown"
+        texto_subtitulos = self._texto_para_subtitulos()
+        hasher = SourceHasher()
+        if audio and audio.exists():
+            hasher.update_file(audio)
+        if loop and loop.exists():
+            hasher.update_file(loop)
+        if texto_subtitulos:
+            hasher.update_text(texto_subtitulos)
+        return (
+            hasher.update_text(str(self.visuales))
+            .update_dict(
+                {
+                    "width": VIDEO_WIDTH,
+                    "height": VIDEO_HEIGHT,
+                    "fps": VIDEO_FPS,
+                    "bitrate": VIDEO_BITRATE,
+                }
+            )
+            .update_text(version_ffmpeg)
+            .hexdigest()
+        )
+
     def _elegir_loop(self) -> Path:
         if self.visuales.is_file():
             return self.visuales
@@ -101,7 +156,7 @@ class PipelineVideo:
         *,
         manifest_manager: Any = None,
     ) -> Path:
-        from herramientas.services.manifest_manager import ManifestManager
+        from herramientas.services import ManifestManager
 
         mm = manifest_manager if isinstance(manifest_manager, ManifestManager) else None
         manifest = mm.cargar() if mm else None
@@ -112,24 +167,58 @@ class PipelineVideo:
 
         loop = self._elegir_loop()
 
-        hash_video = ManifestManager.hash_texto(
-            (ManifestManager.hash_archivo(audio) or "")
-            + (ManifestManager.hash_archivo(loop) or "")
-            + str(self.visuales)
-        )
+        hash_video = self.hash_fuentes()
         output = output or (
             self.ruta_proyecto / "distribucion" / "video" / f"{self.proyecto}_trailer.mp4"
         )
         output.parent.mkdir(parents=True, exist_ok=True)
 
         if manifest is not None and manifest.hash_video == hash_video and output.exists():
-            print("[Video] Sin cambios detectados; usando caché.")
+            logger.info("[Video] Sin cambios detectados; usando caché.")
             return output
 
         self._verificar_ffmpeg()
         duracion = self._duracion_audio(audio)
 
-        # Concatenar loop hasta cubrir la duración del audio, luego mezclar.
+        validator = MediaValidator()
+        for intento in range(VIDEO_MAX_RETRIES):
+            try:
+                self._renderizar_una_vez(audio, loop, output, duracion)
+                if VIDEO_VALIDATE_OUTPUT:
+                    validator.validar_video(output)
+                break
+            except Exception as exc:
+                logger.warning(
+                    "[Video] Renderizado falló (intento %d/%d): %s",
+                    intento + 1,
+                    VIDEO_MAX_RETRIES,
+                    exc,
+                )
+                if intento == VIDEO_MAX_RETRIES - 1:
+                    raise RuntimeError(
+                        f"No se pudo renderizar el vídeo tras {VIDEO_MAX_RETRIES} intento(s): {exc}"
+                    ) from exc
+                time.sleep(VIDEO_RETRY_BACKOFF * (2 ** intento))
+
+        if mm is not None:
+            # Registra el hash bajo lock recargando el manifiesto en disco:
+            # los pipelines de entrega corren en paralelo y un guardado con
+            # snapshot obsoleto pisaría los hashes de los demás pasos.
+            mm.actualizar_bajo_lock(lambda m: setattr(m, "hash_video", hash_video))
+
+        # Generar subtítulos aproximados para el trailer.
+        self._generar_subtitulos(output, duracion)
+
+        return output
+
+    def _renderizar_una_vez(
+        self,
+        audio: Path,
+        loop: Path,
+        output: Path,
+        duracion: float,
+    ) -> None:
+        """Ejecuta FFmpeg una vez para generar el vídeo."""
         filtro = (
             f"[0:v]scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=decrease,"
             f"pad={VIDEO_WIDTH}:{VIDEO_HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={VIDEO_FPS}[v];"
@@ -194,11 +283,28 @@ class PipelineVideo:
                 f"stderr: {stderr_content}"
             )
 
-        if mm is not None and manifest is not None:
-            manifest.hash_video = hash_video
-            mm.guardar(manifest)
+    def _texto_para_subtitulos(self) -> str:
+        """Devuelve el texto del primer nivel hoja disponible para subtitular."""
+        from herramientas import paths as paths_mod
+        from herramientas.services.artifact_service import ultima_version_texto
 
-        return output
+        root_dir = self.ruta_proyecto.parent.parent
+        for cap_dir in paths_mod.iter_niveles_hoja(self.proyecto, root_dir=root_dir):
+            candidato = ultima_version_texto(cap_dir) or (cap_dir / "texto.md")
+            if candidato.exists():
+                return candidato.read_text(encoding="utf-8")
+        return ""
+
+    def _generar_subtitulos(self, output: Path, duracion: float) -> Path:
+        """Genera un archivo SRT junto al MP4."""
+        texto = self._texto_para_subtitulos()
+        ruta_srt = output.with_suffix(".srt")
+        if not texto:
+            return ruta_srt
+        srt = texto_a_srt(texto, duracion_total=duracion)
+        ruta_srt.write_text(srt, encoding="utf-8")
+        logger.info("Subtítulos generados: %s", ruta_srt)
+        return ruta_srt
 
     def _detectar_audio_principal(self) -> Path | None:
         ruta_audio = self.ruta_proyecto / "distribucion" / "audio"
@@ -210,7 +316,7 @@ class PipelineVideo:
         return archivos[0] if archivos else None
 
 
-def _parse_args(args: list[str] | None = None) -> argparse.Namespace:
+def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Pipeline de Vídeo MORGENSTERN")
     parser.add_argument("--proyecto", type=str, required=True, help="Slug del proyecto.")
     parser.add_argument("--audio", type=str, help="Ruta al audio.")
@@ -220,14 +326,14 @@ def _parse_args(args: list[str] | None = None) -> argparse.Namespace:
 
 
 def main() -> None:
-    args = _parse_args()
+    args = parse_args()
     pipeline = PipelineVideo(
         proyecto=args.proyecto,
         audio=Path(args.audio) if args.audio else None,
         visuales=Path(args.visuales) if args.visuales else None,
     )
     output = pipeline.renderizar(Path(args.output) if args.output else None)
-    print(f"Video renderizado: {output}")
+    logger.info("Video renderizado: %s", output)
 
 
 if __name__ == "__main__":

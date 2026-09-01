@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from herramientas.api_client import LLMClient
+from herramientas.providers import LLMClient
 
 logger = logging.getLogger("morgenstern.multi_agent_audit")
 
@@ -44,7 +44,17 @@ class MultiAgentAuditResult:
 
 
 class MultiAgentAuditor:
-    """Panel de especialistas para auditoría editorial de capítulos."""
+    """Panel de especialistas para auditoría editorial de un nivel hoja.
+
+    El nivel se identifica mediante ``slugs`` (tupla de slugs desde la raíz
+    hasta la hoja). Las propiedades ``arco`` y ``capitulo`` se mantienen como
+    compatibilidad para novelas de dos niveles.
+
+    Example:
+        >>> auditor = MultiAgentAuditor(
+        ...     llm_client, proyecto="mi_obra", slugs=("001_acto_1", "001_inicio")
+        ... )
+    """
 
     PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
     MAX_CHARS_BORRADOR = 15_000
@@ -55,13 +65,19 @@ class MultiAgentAuditor:
         llm_client: LLMClient,
         *,
         proyecto: str,
-        arco: str,
-        capitulo: str,
+        slugs: tuple[str, ...],
     ) -> None:
         self.llm_client = llm_client
         self.proyecto = proyecto
-        self.arco = arco
-        self.capitulo = capitulo
+        self.slugs = slugs
+
+    @property
+    def arco(self) -> str:
+        return self.slugs[0] if self.slugs else ""
+
+    @property
+    def capitulo(self) -> str:
+        return self.slugs[-1] if self.slugs else ""
 
     async def auditar(self, texto: str) -> MultiAgentAuditResult:
         """Ejecuta el panel: ronda 1 en paralelo + ronda 2 de síntesis."""

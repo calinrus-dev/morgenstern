@@ -1,3 +1,3 @@
 """Motor global de producción literaria MORGENSTERN."""
 
-__version__ = "13.0.0"
+__version__ = "14.0.0"

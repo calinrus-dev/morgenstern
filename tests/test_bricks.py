@@ -88,3 +88,62 @@ def test_crear_personaje_genera_ficha_modular(tmp_path, monkeypatch):
     assert "## PSIQUE Y PERSONALIDAD" in contenido
     assert "Vlad Tenebris" in contenido
     assert "Oscuridad" in contenido
+
+
+def test_init_proyecto_manual_tecnico_no_crea_mundo(tmp_path, monkeypatch):
+    monkeypatch.setattr(bricks, "ROOT_DIR", tmp_path)
+    ruta = bricks.init_proyecto(
+        slug="manual_test",
+        tipo_obra="manual_tecnico",
+    )
+    assert ruta.exists()
+    assert (ruta / "config_proyecto.md").exists()
+    assert (ruta / "partes").exists()
+    assert not (ruta / "mundo").exists()
+    assert not (ruta / "personajes").exists()
+
+
+def test_crear_parte_en_manual_tecnico(tmp_path, monkeypatch):
+    monkeypatch.setattr(bricks, "ROOT_DIR", tmp_path)
+    bricks.init_proyecto(slug="manual_test", tipo_obra="manual_tecnico")
+    ruta_parte = bricks.crear_parte(
+        proyecto="manual_test",
+        slug="introduccion",
+        titulo="Introducción",
+    )
+    assert ruta_parte.name.startswith("001_")
+    assert (ruta_parte / "resumen_parte.md").exists()
+    assert (ruta_parte / "capitulos").exists()
+
+
+def test_crear_capitulo_tecnico_sin_metrica_tension(tmp_path, monkeypatch):
+    monkeypatch.setattr(bricks, "ROOT_DIR", tmp_path)
+    bricks.init_proyecto(slug="manual_test", tipo_obra="manual_tecnico")
+    ruta_parte = bricks.crear_parte(proyecto="manual_test", slug="intro", titulo="Intro")
+    ruta_cap = bricks.crear_nivel(
+        "manual_test",
+        ruta_parte.name,
+        slug="cap_1",
+        titulo="Capítulo 1",
+    )
+    assert (ruta_cap / "borrador.md").exists()
+    assert (ruta_cap / "resumen_capitulo.md").exists()
+    assert not (ruta_cap / "metrica_tension.json").exists()
+
+
+def test_crear_saga_con_tomo(tmp_path, monkeypatch):
+    monkeypatch.setattr(bricks, "ROOT_DIR", tmp_path)
+    bricks.init_proyecto(slug="saga_test", tipo_obra="saga")
+    ruta_tomo = bricks.crear_tomo(proyecto="saga_test", slug="tomo_1", titulo="Tomo I")
+    assert (tmp_path / "proyectos" / "saga_test" / "tomos" / ruta_tomo.name).exists()
+    assert (ruta_tomo / "resumen_tomo.md").exists()
+
+
+def test_prefixed_name_respeta_prefijo_existente(tmp_path):
+    nombre = bricks._prefixed_name(tmp_path, "005_mi_slug")
+    assert nombre == "005_mi_slug"
+
+
+def test_prefixed_name_genera_prefijo_si_no_existe(tmp_path):
+    nombre = bricks._prefixed_name(tmp_path, "mi_slug")
+    assert nombre == "001_mi_slug"

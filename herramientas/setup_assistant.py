@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import platform
+import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,10 +26,10 @@ class ProveedorLLM:
 PROVEEDORES_LLM: list[ProveedorLLM] = [
     ProveedorLLM(
         "kimi",
-        "Kimi (Moonshot AI)",
+        "Kimi (Moonshot AI) — recomendado por defecto",
         "KIMI_API_KEY",
         "KIMI_BASE_URL",
-        "kimi-k1-256k",
+        "kimi-k2.5",
         recomendado=True,
     ),
     ProveedorLLM(
@@ -65,8 +68,15 @@ PROVEEDORES_LLM: list[ProveedorLLM] = [
         "deepseek-chat",
     ),
     ProveedorLLM(
+        "grok",
+        "xAI Grok",
+        "GROK_API_KEY",
+        "GROK_BASE_URL",
+        "grok-2",
+    ),
+    ProveedorLLM(
         "mock",
-        "Mock (Simulado para pruebas locales)",
+        "Mock (simulado para pruebas locales, no gasta tokens)",
         "",
         "",
         "mock",
@@ -86,11 +96,36 @@ class ProveedorNotificacion:
 
 
 PROVEEDORES_NOTIFICACION: list[ProveedorNotificacion] = [
-    ProveedorNotificacion("noop", "No"),
+    ProveedorNotificacion("noop", "No, gracias"),
     ProveedorNotificacion("discord", "Discord Webhook", necesita_url=True),
     ProveedorNotificacion("slack", "Slack Webhook", necesita_url=True),
     ProveedorNotificacion("telegram", "Telegram Bot", necesita_token=True, necesita_chat_id=True),
 ]
+
+
+# Valores exactos que se consideran placeholders no validos.
+PLACEHOLDERS: set[str] = {
+    "",
+    "sk-xxxxxxxxxx",
+    "sk-ant-xxxxxxxxxx",
+    "sk-or-xxxxxxxxxx",
+    "xai-xxxxxxxxxx",
+    "AIzaSyxxxxxxxxxx",
+}
+
+# Patrones que indican un placeholder o valor de ejemplo.
+PLACEHOLDER_PATTERNS: tuple[str, ...] = (
+    "xxxxx",
+    "XXXXX",
+    "your-",
+    "your_",
+    "placeholder",
+    "changeme",
+    "example",
+    "dummy",
+    "test-key",
+    "nokey",
+)
 
 
 def proveedor_por_id(proveedor_id: str) -> ProveedorLLM | None:
@@ -111,13 +146,30 @@ def proveedor_notificacion_por_id(proveedor_id: str) -> ProveedorNotificacion | 
     return None
 
 
+def es_placeholder(valor: str) -> bool:
+    """Devuelve True si un valor de API key es un placeholder o ejemplo."""
+    limpio = valor.strip()
+    if limpio in PLACEHOLDERS:
+        return True
+    bajo = limpio.lower()
+    return any(p.lower() in bajo for p in PLACEHOLDER_PATTERNS)
+
+
 def es_configuracion_minima_valida() -> bool:
     """Devuelve True si existe .env y tiene un proveedor de LLM configurado."""
     env_path = Path(".env")
     if not env_path.exists():
         return False
     proveedor = os.getenv("LLM_PROVIDER", "").strip().lower()
-    return proveedor in {p.id for p in PROVEEDORES_LLM if p.id != "mock"} or proveedor == "mock"
+    if proveedor == "mock":
+        return True
+    if proveedor not in {p.id for p in PROVEEDORES_LLM}:
+        return False
+
+    p = proveedor_por_id(proveedor)
+    if p is None or not p.env_key:
+        return False
+    return not es_placeholder(os.getenv(p.env_key, ""))
 
 
 def leer_env(path: Path) -> dict[str, str]:
@@ -185,6 +237,23 @@ def escribir_env(
     path.write_text("\n".join(lineas_salida), encoding="utf-8")
 
 
+def _default_base_url(proveedor_id: str) -> str:
+    defaults = {
+        "kimi": "https://api.moonshot.cn/v1",
+        "openai": "https://api.openai.com/v1",
+        "anthropic": "https://api.anthropic.com",
+        "gemini": "",
+        "grok": "https://api.x.ai/v1",
+    }
+    return defaults.get(proveedor_id, "")
+
+
+def _buscar_binario(nombre: str) -> str:
+    """Devuelve la ruta absoluta de un binario si está en PATH."""
+    ruta = shutil.which(nombre)
+    return ruta if ruta else ""
+
+
 def construir_valores_env(
     proveedor: ProveedorLLM,
     api_key: str,
@@ -228,24 +297,6 @@ def construir_valores_env(
     return valores
 
 
-def _default_base_url(proveedor_id: str) -> str:
-    defaults = {
-        "kimi": "https://api.moonshot.cn/v1",
-        "openai": "https://api.openai.com/v1",
-        "anthropic": "https://api.anthropic.com",
-        "gemini": "",
-    }
-    return defaults.get(proveedor_id, "")
-
-
-def _buscar_binario(nombre: str) -> str:
-    """Devuelve la ruta absoluta de un binario si está en PATH."""
-    import shutil
-
-    ruta = shutil.which(nombre)
-    return ruta if ruta else ""
-
-
 def prompt_opciones(
     mensaje: str,
     opciones: list[Any],
@@ -285,6 +336,54 @@ def _etiqueta_opcion(opcion: Any) -> str:
     return str(opcion)
 
 
+def _detectar_api_key_sistema(proveedor: ProveedorLLM) -> str:
+    """Busca una API key valida en variables de entorno del sistema."""
+    if not proveedor.env_key:
+        return ""
+    valor = os.getenv(proveedor.env_key, "").strip()
+    return "" if es_placeholder(valor) else valor
+
+
+def _prompt_api_key(proveedor: ProveedorLLM) -> str:
+    """Pide la API key al usuario, reutilizando la del sistema si es valida."""
+    import getpass
+
+    existente = _detectar_api_key_sistema(proveedor)
+    if existente:
+        mascara = f"{existente[:8]}...{existente[-4:]}"
+        mensaje = f"Detectada API key de {proveedor.nombre} ({mascara}). ¿Usarla?"
+        if prompt_sn(mensaje, default=True):
+            return existente
+
+    while True:
+        valor = getpass.getpass(f"Introduce tu API Key para {proveedor.nombre}: ").strip()
+        if not es_placeholder(valor):
+            return valor
+        print("[ERROR] Esa no parece una API key válida. Inténtalo de nuevo.")
+
+
+def instalar_globalmente() -> bool:
+    """Ejecuta el instalador global de comandos si existe y estamos en Windows."""
+    if platform.system().lower() != "windows":
+        print("[INFO] La instalación global automática solo está disponible en Windows.")
+        print("      En Linux/macOS añade manualmente .venv/bin a tu PATH.")
+        return False
+
+    root_dir = Path(os.getenv("MORGENSTERN_ROOT", Path(__file__).resolve().parents[1]))
+    script = root_dir / "install_global.cmd"
+    if not script.exists():
+        print("[AVISO] No se encontró install_global.cmd")
+        return False
+
+    print("[INFO] Ejecutando instalador global...")
+    try:
+        subprocess.run(["cmd", "/c", str(script.resolve())], check=False)
+        return True
+    except Exception as exc:
+        print(f"[AVISO] No se pudo ejecutar el instalador global: {exc}")
+        return False
+
+
 def configuracion_interactiva(
     env_path: Path | None = None,
     root_dir: Path | None = None,
@@ -293,23 +392,45 @@ def configuracion_interactiva(
     if env_path is None:
         env_path = Path(".env")
 
-    print("=== ASISTENTE DE CONFIGURACION MORGENSTERN ===")
+    print("====================================================")
+    print("   ASISTENTE DE CONFIGURACIÓN MORGENSTERN")
+    print("====================================================")
+    print("")
+    print("Voy a configurar tu archivo .env con lo mínimo necesario")
+    print("para empezar a usar MORGENSTERN.")
+    print("")
 
     proveedor: ProveedorLLM = prompt_opciones(
-        "Selecciona tu proveedor principal de LLM:",
+        "¿Qué proveedor de LLM quieres usar?",
         PROVEEDORES_LLM,
     )
 
     api_key = ""
     if proveedor.env_key:
-        import getpass
+        api_key = _prompt_api_key(proveedor)
 
-        api_key = getpass.getpass(f"Introduce tu API Key para {proveedor.nombre}: ").strip()
+    multi_agent = prompt_sn(
+        "¿Activar el panel de auditoría multi-agente en autopilot?",
+        default=False,
+    )
 
-    multi_agent = prompt_sn("¿Deseas activar el panel de auditoria multi-agente en autopilot?")
+    sqlite_vec = prompt_sn(
+        "¿Usar sqlite-vec como backend vectorial embebido?",
+        default=True,
+    )
+
+    canon_guard = prompt_sn(
+        "¿Activar Semantic Canon Guard (validación canónica offline)?",
+        default=True,
+    )
+
+    patch_agent = prompt_sn(
+        "¿Activar Patch Agent (parches quirúrgicos ante rechazos del auditor)?",
+        default=True,
+    )
 
     notif: ProveedorNotificacion = prompt_opciones(
-        "¿Deseas configurar notificaciones de freno de emergencia?",
+        "¿Quieres recibir notificaciones si el autopilot frena (AUTO_HALTED)?",
         PROVEEDORES_NOTIFICACION,
     )
 
@@ -333,12 +454,33 @@ def configuracion_interactiva(
         notification_token=token,
         notification_chat_id=chat_id,
     )
+    valores["MORGENSTERN_USE_SQLITE_VEC"] = "true" if sqlite_vec else "false"
+    valores["MORGENSTERN_USE_CANON_GUARD"] = "true" if canon_guard else "false"
+    valores["MORGENSTERN_USE_PATCH_AGENT"] = "true" if patch_agent else "false"
 
     # Fusionar con valores existentes para no perder configuración previa.
     valores_existentes = leer_env(env_path)
     valores_finales = {**valores_existentes, **valores}
 
     escribir_env(env_path, valores_finales)
+
+    # Asegurar rutas absolutas del sistema y binarios detectados.
+    valores_finales = actualizar_env_desde_sistema(env_path=env_path, root_dir=root_dir)
+
+    print("")
+    print("====================================================")
+    print("[OK] Configuración guardada en", env_path)
+    print("")
+    print("Resumen:")
+    print(f"  Proveedor LLM: {proveedor.nombre}")
+    print(f"  Modelo:        {proveedor.modelo_default}")
+    print(f"  Root:          {valores_finales['MORGENSTERN_ROOT']}")
+    print(f"  FFmpeg:        {valores_finales.get('FFMPEG_PATH', 'no detectado')}")
+    print("")
+
+    if prompt_sn("¿Quieres poder escribir 'morgenstern' desde cualquier carpeta?", default=True):
+        instalar_globalmente()
+
     return valores_finales
 
 
@@ -346,3 +488,112 @@ def aplicar_a_entorno(valores: dict[str, str]) -> None:
     """Aplica un dict de valores a os.environ para recarga en caliente."""
     for clave, valor in valores.items():
         os.environ[clave] = valor
+
+
+def actualizar_env_desde_sistema(
+    env_path: Path | None = None,
+    root_dir: Path | None = None,
+) -> dict[str, str]:
+    """Actualiza .env con rutas absolutas del sistema y binarios detectados.
+
+    Usado por setup.bat/setup.sh para no depender de heredocs de shell.
+    """
+    if env_path is None:
+        env_path = Path(".env")
+    env_path = env_path.resolve()
+
+    valores = leer_env(env_path)
+    root = root_dir or Path.cwd().resolve()
+
+    valores["MORGENSTERN_ROOT"] = str(root)
+    valores["MORGENSTERN_LOG_DIR"] = str(root / "logs")
+    valores["MORGENSTERN_CACHE_DIR"] = str(root / "cache")
+    valores["TTS_CACHE_DIR"] = str(root / "cache" / "audio")
+    valores["TTS_MODEL_PATH"] = str(root / "modelos" / "tts")
+
+    ffmpeg = _buscar_binario("ffmpeg")
+    ffprobe = _buscar_binario("ffprobe")
+    if ffmpeg:
+        valores["FFMPEG_PATH"] = ffmpeg
+    if ffprobe:
+        valores["FFPROBE_PATH"] = ffprobe
+
+    escribir_env(env_path, valores)
+    return valores
+
+
+def falta_configurar_llm() -> bool:
+    """Devuelve True si falta proveedor o API key es un placeholder."""
+    proveedor = os.getenv("LLM_PROVIDER", "").strip().lower()
+    if not proveedor or proveedor not in {p.id for p in PROVEEDORES_LLM}:
+        return True
+    if proveedor == "mock":
+        return False
+    p = proveedor_por_id(proveedor)
+    if p is None or not p.env_key:
+        return False
+    return es_placeholder(os.getenv(p.env_key, ""))
+
+
+def main() -> int:
+    """Punto de entrada CLI para utilidades del asistente de configuración."""
+    import argparse
+
+    from dotenv import load_dotenv
+
+    load_dotenv()
+
+    parser = argparse.ArgumentParser(
+        description="Utilidades del asistente de configuración de MORGENSTERN"
+    )
+    parser.add_argument(
+        "--actualizar-env",
+        action="store_true",
+        help="Actualiza .env con rutas absolutas y binarios detectados.",
+    )
+    parser.add_argument(
+        "--falta-llm",
+        action="store_true",
+        help="Devuelve codigo 1 si falta configurar el proveedor de LLM.",
+    )
+    parser.add_argument(
+        "--env",
+        default=".env",
+        help="Ruta al archivo .env a modificar.",
+    )
+    parser.add_argument(
+        "--root",
+        default=None,
+        help="Raiz del monorepo.",
+    )
+    args = parser.parse_args()
+
+    if args.actualizar_env:
+        env_path = Path(args.env)
+        if not env_path.exists():
+            example = Path(".env.example")
+            if example.exists():
+                env_path.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+            else:
+                parser.error(f"No existe {env_path} ni .env.example")
+        root = Path(args.root) if args.root else None
+        actualizar_env_desde_sistema(env_path=env_path, root_dir=root)
+        print(f"[OK] {env_path} actualizado con rutas absolutas.")
+        return 0
+
+    if args.falta_llm:
+        if falta_configurar_llm():
+            print("[INFO] Falta configurar el proveedor de LLM.")
+            return 1
+        print("[OK] Proveedor de LLM configurado.")
+        return 0
+
+    # Comportamiento por defecto: asistente interactivo
+    env_path = Path(args.env)
+    root = Path(args.root) if args.root else None
+    configuracion_interactiva(env_path=env_path, root_dir=root)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

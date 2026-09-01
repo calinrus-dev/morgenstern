@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from herramientas.services.cost_matrix import MATRIZ_COSTES_LLM, calcular_coste_exacto
+from herramientas.services import (
+    MATRIZ_COSTES_LLM,
+    calcular_coste_exacto,
+    listar_modelos_con_costes,
+)
 
 
 @pytest.mark.parametrize(
@@ -36,3 +40,8 @@ def test_matriz_incluye_proveedores_soportados():
         "deepseek/deepseek-chat",
     ):
         assert key in MATRIZ_COSTES_LLM, f"Falta tarifa para {key}"
+
+
+def test_listar_modelos_con_costes():
+    modelos = listar_modelos_con_costes()
+    assert modelos == MATRIZ_COSTES_LLM

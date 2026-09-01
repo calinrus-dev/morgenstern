@@ -66,8 +66,8 @@ def test_verificar_ffmpeg_falla_si_no_existe():
         pipeline._verificar_ffmpeg()
 
 
-def test_parse_args():
-    args = vp._parse_args(["--proyecto", "p", "--audio", "a.wav", "--visuales", "loop.mp4"])
+def test_video_cli_parsea_argumentos():
+    args = vp.parse_args(["--proyecto", "p", "--audio", "a.wav", "--visuales", "loop.mp4"])
     assert args.proyecto == "p"
     assert args.audio == "a.wav"
     assert args.visuales == "loop.mp4"
@@ -95,6 +95,7 @@ def test_renderizar_crea_output(tmp_path, monkeypatch):
     loop = tmp_path / "loop.mp4"
     loop.write_text("", encoding="utf-8")
     monkeypatch.setattr(vp, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(vp, "VIDEO_VALIDATE_OUTPUT", False)
 
     class FakeResult:
         returncode = 0

@@ -25,6 +25,20 @@ __pycache__/
 logs/
 *.log
 
+# Cobertura y cachés de tests
+.coverage
+.cache/
+cache/
+
+# Entregables de build Python
+*.egg-info/
+dist/
+build/
+
+# Binarios locales de FFmpeg (usar PATH o descarga externa)
+bin/ffmpeg.exe
+bin/ffprobe.exe
+
 # Modelos y checkpoints descargados (pesados)
 modelos/
 *.bin
@@ -42,6 +56,19 @@ proyectos/*/distribucion/video/
 *.tmp
 *.temp
 .cache/
+
+# Reportes de auditoría y debug generados durante sesiones de desarrollo
+ruff_audit.txt
+mypy_strict_audit*.txt
+coverage.json
+sidebar_*.txt
+cli_screenshot.png
+capture_cli.py
+exportador_codigo.ps1
+fix_wrappers.py
+install_global.cmd
+uninstall_global.cmd
+setup.ps1
 
 # Editores
 .vscode/

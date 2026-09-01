@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from herramientas.doctor import check_canon
-from herramientas.services.canon_guard import CanonGuard, CanonIndex, preauditar_capitulo
+from herramientas.services import CanonGuard, CanonIndex, preauditar_capitulo
 
 
 @pytest.fixture
@@ -31,10 +31,7 @@ def proyecto_canon(tmp_path: Path) -> Path:
     )
 
     (proyecto / "personajes" / "001_kael" / "ficha.md").write_text(
-        "# Kael\n\n"
-        "- Nombre: Kael Vorth\n"
-        "- Estado: Muerto\n"
-        "Kael murió defendiendo la torre.\n",
+        "# Kael\n\n- Nombre: Kael Vorth\n- Estado: Muerto\nKael murió defendiendo la torre.\n",
         encoding="utf-8",
     )
 
@@ -72,8 +69,9 @@ def test_canon_index_parsea_fuentes(proyecto_canon: Path) -> None:
     assert "kael vorth" in indice.personajes
     assert indice.personajes["kael vorth"]["estado"] == "muerto"
 
-    assert indice.cronologia["1234"] == "La Caída de Axtur"
-    assert indice.cronologia["1235"] == "El Pacto de Sangre"
+    assert indice.eventos_por_anio["1234"] == ["La Caída de Axtur"]
+    assert indice.eventos_por_anio["1235"] == ["El Pacto de Sangre"]
+    assert indice.anios_por_evento["la caída de axtur"] == "1234"
 
     assert any(r["prohibida"] for r in indice.reglas)
 

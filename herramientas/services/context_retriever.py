@@ -8,8 +8,10 @@ recupera los fragmentos más relevantes del proyecto para enriquecer el prompt.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
+import logging
 import math
 import os
 import re
@@ -24,6 +26,8 @@ from herramientas.services.embedding_client import EmbeddingClient, EmbeddingCli
 from herramientas.services.models import Chunk, EmbeddingIndex
 from herramientas.services.vector_store import VectorStore, vector_store_disponible
 from herramientas.utils.hash_utils import hash_contenido
+
+logger = logging.getLogger("morgenstern.context_retriever")
 
 STOPWORDS_ES = frozenset(
     {
@@ -168,7 +172,8 @@ class ContextRetriever:
             rel = str(ruta.relative_to(self._ruta_proyecto)).replace("\\", "/")
             try:
                 texto = ruta.read_text(encoding="utf-8")
-            except Exception:
+            except Exception as exc:
+                logger.warning("No se pudo indexar '%s': %s", ruta, exc)
                 continue
             tokens = self._tokenizar(texto)
             if not tokens:
@@ -194,13 +199,17 @@ class ContextRetriever:
 
     async def recuperar(self, query: str, top_k: int = 3) -> list[RetrievalResult]:
         """Devuelve los documentos más relevantes para la consulta."""
-        indice = self._cargar_o_indexar()
+        # La carga/reconstrucción del índice hace I/O pesado sobre todos los
+        # .md del proyecto: se ejecuta fuera del bucle de eventos.
+        indice = await asyncio.to_thread(self._cargar_o_indexar)
         if not indice.documentos:
             return []
 
-        if self._embedding_client is not None and self._embedding_index_desfasado():
-            with contextlib.suppress(EmbeddingClientError):
-                await self.actualizar_embeddings()
+        if self._embedding_client is not None:
+            desfasado = await asyncio.to_thread(self._embedding_index_desfasado)
+            if desfasado:
+                with contextlib.suppress(EmbeddingClientError):
+                    await self.actualizar_embeddings()
 
         candidatos_tfidf = self._recuperar_por_tfidf(query, top_k * 2)
         candidatos_emb: dict[str, float] = {}
@@ -211,15 +220,26 @@ class ContextRetriever:
                 candidatos_emb = {}
 
         fusionados = self._fusionar_rrf(candidatos_tfidf, candidatos_emb, top_k)
-        return [
-            RetrievalResult(
-                ruta=ruta,
-                score=round(score, 4),
-                fragmento=indice.documentos[ruta].get("fragmento", ""),
-                titulo=indice.documentos[ruta].get("titulo", ""),
+        resultados: list[RetrievalResult] = []
+        for ruta, score in fusionados:
+            doc = indice.documentos.get(ruta)
+            if doc is None:
+                # El índice de embeddings cubre todos los .md, pero el TF-IDF
+                # omite archivos sin tokens válidos: se degrada con valores
+                # por defecto en lugar de romper con KeyError.
+                logger.debug(
+                    "Documento '%s' devuelto por embeddings sin entrada TF-IDF.", ruta
+                )
+                doc = {}
+            resultados.append(
+                RetrievalResult(
+                    ruta=ruta,
+                    score=round(score, 4),
+                    fragmento=doc.get("fragmento", ""),
+                    titulo=doc.get("titulo", ""),
+                )
             )
-            for ruta, score in fusionados
-        ]
+        return resultados
 
     def _cargar_o_indexar(self) -> SearchIndex:
         """Carga el índice si existe y no está desfasado; si no, lo reconstruye."""
@@ -233,8 +253,12 @@ class ContextRetriever:
                 if not self._indice_desfasado(indice):
                     self._indice = indice
                     return indice
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "Índice TF-IDF corrupto en %s (%s); se reconstruye.",
+                    self._ruta_indice,
+                    exc,
+                )
 
         return self.indexar()
 
@@ -271,7 +295,8 @@ class ContextRetriever:
             rel = str(ruta.relative_to(self._ruta_proyecto)).replace("\\", "/")
             try:
                 texto = ruta.read_text(encoding="utf-8")
-            except Exception:
+            except Exception as exc:
+                logger.warning("No se pudo hashear '%s': %s", ruta, exc)
                 continue
             hashes[rel] = hash_contenido(texto)
         return hashes
@@ -400,7 +425,8 @@ class ContextRetriever:
             rel = str(ruta.relative_to(self._ruta_proyecto)).replace("\\", "/")
             try:
                 texto = ruta.read_text(encoding="utf-8")
-            except Exception:
+            except Exception as exc:
+                logger.warning("No se pudo chunquear '%s': %s", ruta, exc)
                 continue
             chunks.extend(self._chunk_documento(texto, rel))
         return chunks

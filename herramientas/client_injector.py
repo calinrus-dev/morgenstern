@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import argparse
 import os
-import time
 from pathlib import Path
 
 from herramientas import config
-from herramientas.api_client import LLMClient, RespuestaLLM, cargar_system_prompt, crear_cliente_llm
-from herramientas.services.git_checkpoint import GitCheckpointService
+from herramientas import paths as paths_mod
+from herramientas.providers import LLMClient, RespuestaLLM, cargar_system_prompt, crear_cliente_llm
+from herramientas.services import GitCheckpointService
+from herramientas.services.artifact_service import siguiente_version_texto, ultima_version_texto
 
 SYSTEM_PROMPT_REESCRITURA = """\
 You are a surgical revision editor for MORGENSTERN.
@@ -36,27 +37,31 @@ class ClientInjector:
     def __init__(
         self,
         proyecto: str,
-        arco: str,
-        capitulo: str,
+        *slugs: str,
         proveedor_llm: str | None = None,
         llm_client: LLMClient | None = None,
+        instrucciones: str | None = None,
     ):
+        if len(slugs) < 1:
+            raise ValueError("Se requiere al menos un slug de nivel.")
         self.proyecto = proyecto
-        self.arco = arco
-        self.capitulo = capitulo
-        self.capitulo_id = f"{arco}_{capitulo}"
-        self.ruta_capitulo = (
-            config.ROOT_DIR / "proyectos" / proyecto / "arcos" / arco / "capitulos" / capitulo
+        self.slugs = slugs
+        self.arco = slugs[0]
+        self.capitulo = slugs[-1]
+        self.capitulo_id = "_".join(slugs)
+        self.ruta_capitulo = paths_mod.ruta_nivel_hoja(
+            proyecto, *slugs, root_dir=config.ROOT_DIR
         )
         self.llm_client: LLMClient = llm_client or crear_cliente_llm(proveedor_llm)
+        self.instrucciones = instrucciones
 
     def _ultimo_texto(self) -> Path:
-        versiones = sorted(self.ruta_capitulo.glob("texto_v*.md"), reverse=True)
-        if not versiones:
+        ultima = ultima_version_texto(self.ruta_capitulo)
+        if ultima is None:
             raise FileNotFoundError(
                 f"No hay texto previo para {self.proyecto} :: {self.capitulo_id}"
             )
-        return versiones[0]
+        return ultima
 
     def _cargar_cambios(self) -> str:
         ruta = self.ruta_capitulo / "cambios_cliente.txt"
@@ -69,11 +74,14 @@ class ClientInjector:
             "Aplica los cambios solicitados de forma quirúrgica. "
             "Devuelve el capítulo completo revisado en español, sin metatexto."
         )
-        return (
-            f"[TEXTO_ACTUAL]\n{texto}\n\n"
-            f"[CAMBIOS_DEL_CLIENTE]\n{cambios}\n\n"
-            f"[INSTRUCCIONES]\n{instrucciones}"
-        )
+        partes = [
+            f"[TEXTO_ACTUAL]\n{texto}",
+            f"[CAMBIOS_DEL_CLIENTE]\n{cambios}",
+        ]
+        if self.instrucciones:
+            partes.append(f"[INSTRUCCIONES_ADICIONALES]\n{self.instrucciones}")
+        partes.append(f"[INSTRUCCIONES]\n{instrucciones}")
+        return "\n\n".join(partes)
 
     async def inyectar(self) -> Path:
         cambios = self._cargar_cambios()
@@ -95,8 +103,9 @@ class ClientInjector:
 
         respuesta: RespuestaLLM = await self.llm_client.generate(system, prompt)
 
-        version = time.time_ns()
-        ruta_nueva = self.ruta_capitulo / f"texto_v{version}.md"
+        # Versionado secuencial unificado con ArtifactService.
+        version = siguiente_version_texto(self.ruta_capitulo)
+        ruta_nueva = self.ruta_capitulo / f"texto_v{version:03d}.md"
         ruta_nueva.write_text(respuesta.texto, encoding="utf-8")
 
         # Marcar los cambios como aplicados renombrando el archivo.
@@ -125,7 +134,9 @@ def _parse_args() -> argparse.Namespace:
 
 async def main_async() -> None:
     args = _parse_args()
-    injector = ClientInjector(args.proyecto, args.arco, args.capitulo, args.proveedor)
+    injector = ClientInjector(
+        args.proyecto, args.arco, args.capitulo, proveedor_llm=args.proveedor
+    )
     ruta = await injector.inyectar()
     print(f"Reescritura quirúrgica guardada en: {ruta}")
 

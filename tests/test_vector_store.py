@@ -6,8 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from herramientas.services.models import Chunk
-from herramientas.services.vector_store import VectorStore, vector_store_disponible
+from herramientas.services import Chunk, VectorStore, vector_store_disponible
 
 pytestmark = pytest.mark.skipif(
     not vector_store_disponible(), reason="sqlite-vec no está instalado"

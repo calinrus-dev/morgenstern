@@ -28,9 +28,11 @@ import httpx
 import numpy as np
 
 from herramientas import config
+from herramientas.audio_mastering import masterizar_wav
+from herramientas.media_validator import MediaValidationError, MediaValidator
+from herramientas.utils.hash_utils import SourceHasher
 
 logger = logging.getLogger("morgenstern.audio")
-
 ROOT_DIR = config.ROOT_DIR
 TTS_ENGINE = os.getenv("TTS_ENGINE", "kokoro")
 TTS_LANGUAGE = os.getenv("TTS_LANGUAGE", "es")
@@ -44,6 +46,16 @@ ONNX_INTRA_OP_THREADS = int(os.getenv("ONNX_INTRA_OP_THREADS", "1"))
 ONNX_INTER_OP_THREADS = int(os.getenv("ONNX_INTER_OP_THREADS", "1"))
 os.environ.setdefault("OMP_NUM_THREADS", str(ONNX_INTRA_OP_THREADS))
 os.environ.setdefault("OPENBLAS_NUM_THREADS", str(ONNX_INTRA_OP_THREADS))
+
+TTS_SKIP_MASTERING = os.getenv("TTS_SKIP_MASTERING", "").lower() == "true"
+TTS_MAX_RETRIES = int(os.getenv("TTS_MAX_RETRIES", "3"))
+TTS_RETRY_BACKOFF = float(os.getenv("TTS_RETRY_BACKOFF", "2.0"))
+TTS_FALLBACK_ENGINE = os.getenv("TTS_FALLBACK_ENGINE", "")
+TTS_VALIDATE_OUTPUT = os.getenv("TTS_VALIDATE_OUTPUT", "true").lower() in {
+    "1",
+    "true",
+    "yes",
+}
 
 # Mapeo de voces por defecto según el idioma configurado
 if TTS_LANGUAGE.startswith("es"):
@@ -508,25 +520,118 @@ class PipelineAudio:
 
         return mapa
 
-    def _listar_capitulos(self) -> list[Path]:
-        ruta_arcos = self.ruta_proyecto / "arcos"
-        if not ruta_arcos.exists():
-            raise FileNotFoundError(f"No existe la carpeta de arcos: {ruta_arcos}")
+    def _motores_disponibles(self) -> list[MotorTTS]:
+        """Devuelve el motor principal y, si está configurado, el fallback."""
+        motores: list[MotorTTS] = [self.motor]
+        if TTS_FALLBACK_ENGINE:
+            try:
+                motores.append(crear_motor_tts(TTS_FALLBACK_ENGINE))
+            except Exception as exc:
+                logger.warning(
+                    "No se pudo crear motor TTS fallback '%s': %s",
+                    TTS_FALLBACK_ENGINE,
+                    exc,
+                )
+        return motores
 
+    def _renderizar_con_motor(
+        self,
+        motor: MotorTTS,
+        ruta_salida: Path,
+        texto_plano: str,
+        segmentos: list[dict[str, Any]] | None,
+        multivoz: bool,
+    ) -> None:
+        """Renderiza un capítulo con un motor concreto."""
+        if multivoz and segmentos is not None and isinstance(motor, KokoroTTS):
+            motor.sintetizar_multivoz(segmentos, ruta_salida)
+        else:
+            motor.sintetizar(
+                texto_plano,
+                ruta_salida,
+                voz=self.mapa_voces.get("NARRADOR", DEFAULT_VOICE),
+            )
+
+    def _generar_capitulo_con_resiliencia(
+        self,
+        idx: int,
+        ruta_salida: Path,
+        texto_plano: str,
+        segmentos: list[dict[str, Any]] | None,
+        multivoz: bool,
+    ) -> None:
+        """Intenta sintetizar un capítulo con reintentos y fallback entre motores."""
+        motores = self._motores_disponibles()
+        ultimo_error: Exception | None = None
+
+        for intento in range(TTS_MAX_RETRIES):
+            for motor in motores:
+                try:
+                    self._renderizar_con_motor(
+                        motor, ruta_salida, texto_plano, segmentos, multivoz
+                    )
+                    return
+                except Exception as exc:
+                    ultimo_error = exc
+                    logger.warning(
+                        "[Audio] Capítulo %s falló con %s (intento %d/%d): %s",
+                        idx,
+                        motor.__class__.__name__,
+                        intento + 1,
+                        TTS_MAX_RETRIES,
+                        exc,
+                    )
+            if intento < TTS_MAX_RETRIES - 1:
+                import time
+
+                time.sleep(TTS_RETRY_BACKOFF * (2 ** intento))
+
+        raise RuntimeError(
+            f"No se pudo sintetizar el capítulo {idx} tras {TTS_MAX_RETRIES} intento(s)"
+        ) from ultimo_error
+
+    def hash_fuentes(self) -> str:
+        """Devuelve una huella de todo lo que altera la salida de audio.
+
+        Incluye el texto limpio, el motor TTS, el mapa de voces, la
+        configuración de renderizado y las versiones de las librerías de audio.
+        """
+        texto_total = ""
+        for ruta in self._listar_capitulos():
+            texto_total += _limpiar_texto(ruta.read_text(encoding="utf-8"))
+        return (
+            SourceHasher()
+            .update_text(texto_total)
+            .update_text(self.motor.__class__.__name__)
+            .update_dict(self.mapa_voces)
+            .update_dict(
+                {
+                    "engine": TTS_ENGINE,
+                    "language": TTS_LANGUAGE,
+                    "device": TTS_DEVICE,
+                    "intra_op_threads": ONNX_INTRA_OP_THREADS,
+                    "inter_op_threads": ONNX_INTER_OP_THREADS,
+                    "skip_mastering": TTS_SKIP_MASTERING,
+                }
+            )
+            .update_module_version("kokoro_onnx")
+            .update_module_version("soundfile")
+            .update_module_version("numpy")
+            .hexdigest()
+        )
+
+    def _listar_capitulos(self) -> list[Path]:
+        from herramientas import paths as paths_mod
+        from herramientas.services.artifact_service import ultima_version_texto
+
+        root_dir = self.ruta_proyecto.parent.parent
         capitulos: list[Path] = []
-        arcos = sorted(ruta_arcos.iterdir(), key=lambda p: p.name)
-        for arco in arcos:
-            if not arco.is_dir():
-                continue
-            ruta_capitulos = arco / "capitulos"
-            if not ruta_capitulos.exists():
-                continue
-            for carpeta in sorted(ruta_capitulos.iterdir(), key=lambda p: p.name):
-                if not carpeta.is_dir():
-                    continue
-                versiones = sorted(carpeta.glob("texto_v*.md"), reverse=True)
-                if versiones:
-                    capitulos.append(versiones[0])
+        for carpeta in paths_mod.iter_niveles_hoja(self.proyecto, root_dir=root_dir):
+            ultima = ultima_version_texto(carpeta)
+            if ultima is not None:
+                capitulos.append(ultima)
+        if not capitulos:
+            raise ValueError("No hay capitulos procesados para renderizar.")
         return capitulos
 
     def renderizar(
@@ -543,7 +648,7 @@ class PipelineAudio:
         if not capitulos:
             raise ValueError("No hay capitulos procesados para renderizar.")
 
-        from herramientas.services.manifest_manager import ManifestManager
+        from herramientas.services import ManifestManager
 
         mm = manifest_manager if isinstance(manifest_manager, ManifestManager) else None
         manifest = mm.cargar() if mm else None
@@ -552,20 +657,17 @@ class PipelineAudio:
         for ruta in capitulos:
             texto_md = ruta.read_text(encoding="utf-8")
             texto_total += _limpiar_texto(texto_md)
-        hash_audio = ManifestManager.hash_texto(
-            texto_total
-            + self.motor.__class__.__name__
-            + json.dumps(self.mapa_voces, sort_keys=True)
-        )
+        hash_audio = self.hash_fuentes()
         if manifest is not None and manifest.hash_audio == hash_audio:
             salidas = [
                 output_dir / f"capitulo_{idx:03d}.wav" for idx in range(1, len(capitulos) + 1)
             ]
             if all(s.exists() for s in salidas):
-                print("[Audio] Sin cambios detectados; usando caché.")
+                logger.info("[Audio] Sin cambios detectados; usando caché.")
                 return salidas
 
         generados: list[Path] = []
+        validator = MediaValidator()
         for idx, ruta in enumerate(capitulos, start=1):
             texto_md = ruta.read_text(encoding="utf-8")
             texto_plano = _limpiar_texto(texto_md)
@@ -573,21 +675,36 @@ class PipelineAudio:
                 continue
 
             ruta_salida = output_dir / f"capitulo_{idx:03d}.wav"
-
+            segmentos: list[dict[str, Any]] | None = None
             if multivoz and isinstance(self.motor, KokoroTTS):
                 segmentos = _construir_segmentos_multivoz(
                     texto_plano, self.mapa_voces, self.mapa_voces.get("NARRADOR", DEFAULT_VOICE)
                 )
-                self.motor.sintetizar_multivoz(segmentos, ruta_salida)
-            else:
-                self.motor.sintetizar(texto_plano, ruta_salida)
+
+            self._generar_capitulo_con_resiliencia(
+                idx, ruta_salida, texto_plano, segmentos, multivoz
+            )
+
+            if not TTS_SKIP_MASTERING:
+                masterizar_wav(ruta_salida, ruta_salida)
+
+            if TTS_VALIDATE_OUTPUT:
+                try:
+                    validator.validar_audio(ruta_salida)
+                except MediaValidationError as exc:
+                    logger.error("[Audio] Validación falló para %s: %s", ruta_salida, exc)
+                    raise RuntimeError(
+                        f"El audio generado no superó la validación de integridad: {exc}"
+                    ) from exc
 
             generados.append(ruta_salida)
-            print(f"[Audio] Capitulo {idx} -> {ruta_salida}")
+            logger.info("[Audio] Capitulo %s -> %s", idx, ruta_salida)
 
-        if mm is not None and manifest is not None:
-            manifest.hash_audio = hash_audio
-            mm.guardar(manifest)
+        if mm is not None:
+            # Registra el hash bajo lock recargando el manifiesto en disco:
+            # los pipelines de entrega corren en paralelo y un guardado con
+            # snapshot obsoleto pisaría los hashes de los demás pasos.
+            mm.actualizar_bajo_lock(lambda m: setattr(m, "hash_audio", hash_audio))
 
         return generados
 
@@ -610,7 +727,7 @@ def main() -> None:
     output = Path(args.output) if args.output else None
     pipeline = PipelineAudio(args.proyecto, engine=args.motor)
     generados = pipeline.renderizar(output, multivoz=not args.no_multivoz)
-    print(f"Audiolibro completo: {len(generados)} archivos generados.")
+    logger.info("Audiolibro completo: %s archivos generados.", len(generados))
 
 
 if __name__ == "__main__":
