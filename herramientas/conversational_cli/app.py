@@ -28,11 +28,11 @@ from textual.widgets.option_list import Option
 from herramientas import __version__
 from herramientas.conversational_cli import theme as theme_mod
 from herramientas.conversational_cli.agent_controller import AgentController
-from herramientas.conversational_cli.commands import (
+from herramientas.conversational_cli.command_runtime import (
     CommandContext,
-    _fallback_status,
-    execute_command,
+    fallback_status,
 )
+from herramientas.conversational_cli.commands import execute_command
 from herramientas.conversational_cli.global_tools import MODELOS_POR_PROVEEDOR
 from herramientas.conversational_cli.input_handler import COMMANDS, parse_input
 from herramientas.conversational_cli.message_store import Message, ToolCallMessage
@@ -1083,7 +1083,7 @@ class MorgenTextualApp(App[None]):
             parts.append(f"goal:{self.session.goal[:30]}")
         if self.session.auto_mode:
             parts.append("[bold green]AUTO[/bold green]")
-        enabled, provider = _fallback_status()
+        enabled, provider = fallback_status()
         if enabled:
             parts.append(f"[bold {theme_mod.THEME.thinking_color}]FALLBACK:{provider}[/]")
         self.status.status_text = "  ".join(parts)

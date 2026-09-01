@@ -4,23 +4,34 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Any
-
-from rich.console import Console
 
 from herramientas.conversational_cli import theme as theme_mod
 from herramientas.conversational_cli.clipboard import copy_to_clipboard
+from herramientas.conversational_cli.command_runtime import (
+    CommandContext,
+    CommandHandler,
+)
+from herramientas.conversational_cli.command_runtime import (
+    fallback_status as _fallback_status,
+)
+from herramientas.conversational_cli.command_runtime import (
+    parse_create_args as _parse_create_args,
+)
+from herramientas.conversational_cli.command_runtime import (
+    require_leaf as _require_leaf,
+)
+from herramientas.conversational_cli.command_runtime import (
+    require_project as _require_project,
+)
 from herramientas.conversational_cli.global_tools import (
     MODELOS_POR_PROVEEDOR,
     PROVEEDORES_SOPORTADOS,
     GlobalToolRegistry,
 )
-from herramientas.conversational_cli.input_handler import split_command_args
+from herramientas.conversational_cli.input_handler import split_command_args as _split_args
 from herramientas.conversational_cli.message_store import Confirmation
-from herramientas.conversational_cli.renderer import Renderer
-from herramientas.conversational_cli.session import ConversationalSession
+from herramientas.conversational_cli.session_commands import cmd_auto, cmd_goal, cmd_todo
 from herramientas.paths import ROOT_DIR
 from herramientas.services import (
     ApplicationService,
@@ -36,114 +47,8 @@ from herramientas.services.confirmation_service import (
     aplicar_confirmacion_estructural,
 )
 from herramientas.services.tooling.registry import ToolRegistryLike
-from herramientas.services.use_cases import UseCaseCallbacks
 
 logger = logging.getLogger(__name__)
-
-
-class _NoOpSpinner:
-    """Spinner silencioso para entornos donde no se quiere overlay de consola."""
-
-    def start(self) -> None:
-        pass
-
-    async def stop(self) -> None:
-        pass
-
-
-@dataclass
-class CommandContext:
-    """Contexto compartido por todos los handlers de comandos."""
-
-    session: ConversationalSession
-    renderer: Renderer
-    console: Console
-    callbacks: UseCaseCallbacks
-    display_hook: Callable[[Any, str], None] | None = None
-    open_project_picker: Callable[[], None] | None = None
-    open_node_picker: Callable[[], None] | None = None
-    open_model_picker: Callable[[], None] | None = None
-    open_chat_picker: Callable[[], None] | None = None
-
-    def spinner_factory(self, _text: str) -> _NoOpSpinner:
-        return _NoOpSpinner()
-
-    def post(self, renderable: Any, classes: str = "system-msg") -> None:
-        """Muestra un renderable en la UI o en la consola fallback."""
-        if self.display_hook is not None:
-            self.display_hook(renderable, classes)
-        else:
-            self.console.print(renderable)
-
-    def post_system(self, text: str) -> None:
-        """Muestra un mensaje de sistema en el chat."""
-        self.post(self.renderer.render_message("system", text), "system-msg")
-
-    def post_error(self, text: str) -> None:
-        """Muestra un mensaje de error en el chat."""
-        self.post(self.renderer.render_message("error", text), "system-msg")
-
-    def post_success(self, text: str) -> None:
-        """Muestra un mensaje de éxito en el chat."""
-        self.post(
-            self.renderer.render_message("system", f"[green]{text}[/green]"),
-            "system-msg",
-        )
-
-
-CommandHandler = Callable[[CommandContext, str], Any]
-
-
-def _split_args(args: str) -> list[str]:
-    return split_command_args(args)
-
-
-def _fallback_status() -> tuple[bool, str]:
-    """Lee el estado del fallback local desde variables de entorno."""
-    import os
-
-    enabled = os.getenv("LLM_LOCAL_FALLBACK_ENABLED", "").lower() in ("true", "1", "yes")
-    provider = os.getenv("LLM_FALLBACK_PROVIDER", "none")
-    return enabled, provider
-
-
-def _require_project(ctx: CommandContext) -> str:
-    proyecto = ctx.session.project
-    if not proyecto:
-        raise ValueError("No hay ningún proyecto activo.")
-    return proyecto
-
-
-def _require_leaf(ctx: CommandContext) -> tuple[str, tuple[str, ...]]:
-    proyecto = _require_project(ctx)
-    slugs = ctx.session.slugs
-    if not slugs:
-        raise ValueError("Se requiere un nivel hoja activo.")
-    return proyecto, slugs
-
-
-def _parse_create_args(args: str) -> tuple[str, list[str], dict[str, str]]:
-    """Parsea argumentos con flags --clave valor para /create.
-
-    Returns:
-        (subcomando, argumentos posicionales, diccionario de flags)
-    """
-    partes = _split_args(args)
-    if not partes:
-        return "", [], {}
-    sub = partes[0]
-    pos: list[str] = []
-    flags: dict[str, str] = {}
-    i = 1
-    while i < len(partes):
-        p = partes[i]
-        if p.startswith("--") and i + 1 < len(partes):
-            flags[p[2:]] = partes[i + 1]
-            i += 2
-        else:
-            pos.append(p)
-            i += 1
-    return sub, pos, flags
 
 
 def cmd_help(ctx: CommandContext, _args: str) -> None:
@@ -951,23 +856,6 @@ async def cmd_stream(ctx: CommandContext, args: str) -> None:
     ctx.post_system("Streaming finalizado.")
 
 
-def cmd_goal(ctx: CommandContext, args: str) -> None:
-    """Establece o borra el objetivo de sesión."""
-    goal = args.strip()
-    ctx.session.set_goal(goal or None)
-    if goal:
-        ctx.post_system(f"Objetivo de sesión: {goal}")
-    else:
-        ctx.post_system("Objetivo de sesión borrado.")
-
-
-def cmd_auto(ctx: CommandContext, _args: str) -> None:
-    """Activa o desactiva el modo automático."""
-    ctx.session.set_auto_mode(not ctx.session.auto_mode)
-    estado = "activado" if ctx.session.auto_mode else "desactivado"
-    ctx.post_system(f"Modo automático {estado}.")
-
-
 async def cmd_plan(ctx: CommandContext, args: str) -> None:
     """Planifica tareas para el objetivo actual o el argumento recibido."""
     proyecto = _require_project(ctx)
@@ -982,60 +870,6 @@ async def cmd_plan(ctx: CommandContext, args: str) -> None:
         + _format_plan(plan)
         + "\n\nUsa [bold]/accept[/bold] para ejecutar "
         "o [bold]/deny[/bold] para cancelar."
-    )
-
-
-def cmd_todo(ctx: CommandContext, args: str) -> None:
-    """Gestiona tareas personales del TODO list."""
-    from herramientas.conversational_cli.models import TodoItem
-
-    partes = _split_args(args)
-    if not partes or partes[0] == "list":
-        items = ctx.session.todo_items
-        if not items:
-            ctx.post_system("No hay tareas pendientes.")
-            return
-        lineas = []
-        for item in items:
-            icon = {"active": "▶", "done": "✓", "failed": "✗"}.get(
-                item.status.value, "○"
-            )
-            lineas.append(f"{icon} [{item.status.value}] {item.text}")
-        ctx.post_system("\n".join(lineas))
-        return
-
-    accion = partes[0]
-    if accion == "add" and len(partes) > 1:
-        text = " ".join(partes[1:])
-        item_id = f"todo-{len(ctx.session.todo_items) + 1}"
-        ctx.session.add_todo(TodoItem(id=item_id, text=text))
-        ctx.post_system(f"Tarea añadida: {text}")
-        return
-
-    if accion in {"done", "fail", "remove"} and len(partes) > 1:
-        item_id = partes[1]
-        target = ctx.session.find_todo(item_id)
-        if target is None:
-            ctx.post_error(f"Tarea no encontrada: {item_id}")
-            return
-        if accion == "done":
-            target.mark_done()
-            ctx.post_system(f"Tarea completada: {target.text}")
-        elif accion == "fail":
-            target.mark_failed()
-            ctx.post_system(f"Tarea marcada como fallida: {target.text}")
-        else:
-            ctx.session.todo_items = [i for i in ctx.session.todo_items if i.id != item_id]
-            ctx.post_system(f"Tarea eliminada: {target.text}")
-        return
-
-    if accion == "clear":
-        ctx.session.clear_todos()
-        ctx.post_system("Tareas limpiadas.")
-        return
-
-    ctx.post_error(
-        "Uso: /todo [list|add <texto>|done <id>|fail <id>|remove <id>|clear]"
     )
 
 
