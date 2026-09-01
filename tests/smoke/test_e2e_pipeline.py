@@ -61,6 +61,20 @@ def _texto_capitulo() -> str:
     )
 
 
+def _texto_seccion_tecnica() -> str:
+    """Genera una sección técnica completa para un esquema de tres niveles."""
+    parrafo = (
+        "La instalación separa configuración, validación y ejecución para que cada "
+        "paso pueda comprobarse de forma independiente antes de continuar. "
+    ) * 90
+    return (
+        "# Preparación del entorno\n\n"
+        + parrafo.strip()
+        + "\n\n<!-- RESUMEN_SECCION -->\n"
+        + "- **Objetivo:** preparar un entorno reproducible.\n"
+    )
+
+
 @pytest.mark.smoke
 @pytest.mark.asyncio
 async def test_e2e_pipeline_completo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,3 +163,101 @@ async def test_e2e_pipeline_completo(tmp_path: Path, monkeypatch: pytest.MonkeyP
             if nombre.endswith((".xhtml", ".html"))
         )
     assert FRASE_SEMILLA in html
+
+
+@pytest.mark.smoke
+@pytest.mark.asyncio
+async def test_e2e_manual_multinivel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Manual: init -> parte/capítulo/sección -> autopilot -> EPUB jerárquico."""
+    monkeypatch.setattr(paths_mod, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(paths_mod, "PROYECTOS_DIR", tmp_path / "proyectos")
+    monkeypatch.setattr(bricks_mod, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(compilador_mod, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(validadores_mod, "ROOT_DIR", tmp_path)
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("LLM_DAILY_BUDGET_LIMIT", "")
+    monkeypatch.delenv("MORGENSTERN_USE_MULTI_AGENT_AUDIT", raising=False)
+    monkeypatch.delenv("MORGENSTERN_USE_CANON_GUARD", raising=False)
+
+    slug = "smoke_manual"
+    bricks_mod.init_proyecto(
+        slug,
+        nombre="Manual Smoke",
+        tipo_obra="manual_tecnico",
+        esquema="manual_tecnico",
+    )
+    parte = bricks_mod.crear_nivel(slug, slug="fundamentos", titulo="Fundamentos")
+    capitulo = bricks_mod.crear_nivel(
+        slug,
+        parte.name,
+        slug="instalacion",
+        titulo="Instalación",
+    )
+    seccion = bricks_mod.crear_nivel(
+        slug,
+        parte.name,
+        capitulo.name,
+        slug="preparacion",
+        titulo="Preparación",
+    )
+    assert seccion.parent.parent == capitulo
+
+    registry = TaskRegistry()
+    tarea = registry.agregar(
+        slug,
+        parte.name,
+        capitulo.name,
+        seccion.name,
+        modo="escritura",
+        descripcion="smoke manual multinivel",
+    )
+    registry.aprobar(tarea.id)
+
+    llm_mock = MockLLMClient(respuesta_fija=_texto_seccion_tecnica())
+
+    async def _generar(task: Task) -> RespuestaLLM:
+        return await llm_mock.generate("system", f"Redacta {task.slugs}")
+
+    artifact_service = ArtifactService(slug)
+    tool_registry = ToolRegistry(
+        slug,
+        registry,
+        artifact_service=artifact_service,
+        structure_service=StructureService(slug),
+    )
+    state_machine = StateMachine(FlightMode.AUTO_RUNNING)
+    worker = AutopilotWorker(
+        state_machine=state_machine,
+        task_registry=registry,
+        artifact_service=artifact_service,
+        tool_registry=tool_registry,
+        generar_borrador=_generar,
+        max_intentos=1,
+        patch_agent=PatchAgent(MockLLMClient()),
+    )
+
+    await worker.run()
+
+    assert state_machine.modo_actual == FlightMode.MANUAL
+    assert registry.tareas[tarea.id].status.value == "completed"
+    versiones = sorted(seccion.glob("texto_v*.md"))
+    assert len(versiones) == 1
+    assert "Preparación del entorno" in versiones[0].read_text(encoding="utf-8")
+
+    salida = tmp_path / "salida" / "manual_smoke.epub"
+    salida.parent.mkdir(parents=True)
+    ruta_epub = CompiladorEPUB(
+        slug,
+        titulo="Manual Smoke",
+        autor="MORGENSTERN",
+    ).compilar(salida)
+
+    ok_epub, fallos = validadores_mod.ValidadorMorgenstern.validar_epub(ruta_epub)
+    assert ok_epub, f"EPUB multinivel inválido: {fallos}"
+    with zipfile.ZipFile(ruta_epub) as zf:
+        html = "\n".join(
+            zf.read(nombre).decode("utf-8", errors="replace")
+            for nombre in zf.namelist()
+            if nombre.endswith((".xhtml", ".html"))
+        )
+    assert "Preparación del entorno" in html
