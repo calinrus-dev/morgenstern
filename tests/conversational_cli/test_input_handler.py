@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from herramientas.conversational_cli.input_handler import parse_input
+from herramientas.conversational_cli.input_handler import parse_input, split_command_args
 
 
 @pytest.mark.parametrize(
@@ -14,6 +14,13 @@ from herramientas.conversational_cli.input_handler import parse_input
         ("/project demo", True, "/project", "demo", []),
         ("hola @adjunto.txt", False, "", "hola", ["adjunto.txt"]),
         ("/export epub @proyectos/x/cap.md", True, "/export", "epub", ["proyectos/x/cap.md"]),
+        (
+            '/export epub @"C:\\Mis Obras\\capitulo.md"',
+            True,
+            "/export",
+            "epub",
+            ["C:\\Mis Obras\\capitulo.md"],
+        ),
     ],
 )
 def test_parse_input(
@@ -39,3 +46,24 @@ def test_parse_input(
 def test_parse_input_resolves_aliases(alias: str, canonical: str) -> None:
     result = parse_input(alias)
     assert result == (True, canonical, "", [])
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ('project "Mi obra"', ["project", "Mi obra"]),
+        ('export epub "C:\\Mis Obras\\libro.md"', ["export", "epub", "C:\\Mis Obras\\libro.md"]),
+        ("create character 'Ada Lovelace' --rol protagonista", [
+            "create", "character", "Ada Lovelace", "--rol", "protagonista"
+        ]),
+    ],
+)
+def test_split_command_args_respeta_comillas_y_backslashes(
+    args: str, expected: list[str]
+) -> None:
+    assert split_command_args(args) == expected
+
+
+def test_split_command_args_rechaza_comillas_sin_cerrar() -> None:
+    with pytest.raises(ValueError, match="Argumentos inválidos"):
+        split_command_args('project "Mi obra')

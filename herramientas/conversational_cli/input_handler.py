@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from pathlib import Path
 
 COMMANDS = [
@@ -78,6 +79,24 @@ COMMAND_ALIASES: dict[str, str] = {
 
 # Tamaño máximo de contenido leído por adjunto ``@fichero``.
 ATTACHMENT_MAX_BYTES = 50 * 1024
+ATTACHMENT_RE = re.compile(r'@(?:"([^"]+)"|\'([^\']+)\'|(\S+))')
+
+
+def split_command_args(args: str) -> list[str]:
+    """Divide argumentos slash respetando comillas y rutas de Windows.
+
+    Se desactiva el escape con barra inversa de ``shlex`` para no convertir
+    ``C:\\ruta\\archivo`` en ``C:rutaarchivo``. Las comillas simples y dobles
+    siguen agrupando valores con espacios.
+    """
+    lexer = shlex.shlex(args, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    lexer.escape = ""
+    try:
+        return list(lexer)
+    except ValueError as exc:
+        raise ValueError(f"Argumentos inválidos: {exc}") from exc
 
 
 def read_attachment(nombre: str, base_dir: Path | None = None) -> str:
@@ -116,8 +135,12 @@ def parse_input(text: str) -> tuple[bool, str, str, list[str]]:
         (es_comando, comando, argumentos, adjuntos)
     """
     stripped = text.strip()
-    attachments = re.findall(r"@(\S+)", stripped)
-    base = re.sub(r"@\S+", "", stripped).strip()
+    matches = list(ATTACHMENT_RE.finditer(stripped))
+    attachments = [
+        next(group for group in match.groups() if group is not None)
+        for match in matches
+    ]
+    base = ATTACHMENT_RE.sub("", stripped).strip()
 
     if base.startswith("/"):
         parts = base.split(maxsplit=1)

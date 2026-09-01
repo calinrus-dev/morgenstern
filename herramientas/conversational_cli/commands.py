@@ -17,6 +17,7 @@ from herramientas.conversational_cli.global_tools import (
     PROVEEDORES_SOPORTADOS,
     GlobalToolRegistry,
 )
+from herramientas.conversational_cli.input_handler import split_command_args
 from herramientas.conversational_cli.message_store import Confirmation
 from herramientas.conversational_cli.renderer import Renderer
 from herramientas.conversational_cli.session import ConversationalSession
@@ -94,7 +95,7 @@ CommandHandler = Callable[[CommandContext, str], Any]
 
 
 def _split_args(args: str) -> list[str]:
-    return [p for p in args.split() if p]
+    return split_command_args(args)
 
 
 def _fallback_status() -> tuple[bool, str]:
