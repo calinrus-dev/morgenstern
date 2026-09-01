@@ -83,6 +83,7 @@ herramientas = [
     "bricks_templates/**/*.md",
     "bricks_templates/**/*.txt",
     "cli_app/*.md",
+    "conversational_cli/*.tcss",
     "prompts/*.md",
 ]
 

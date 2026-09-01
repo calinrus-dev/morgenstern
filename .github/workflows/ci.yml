@@ -62,6 +62,7 @@ jobs:
               "herramientas/prompts/agente_cli_v3.md",
               "herramientas/bricks_templates/niveles/capitulo/borrador.md",
               "herramientas/bricks_templates/esquemas/ficcion/proyecto/config_proyecto.md",
+              "herramientas/conversational_cli/app.tcss",
           }
           missing = required - members
           if missing:

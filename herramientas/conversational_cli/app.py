@@ -405,78 +405,7 @@ class SearchBar(Horizontal):
 class MorgenTextualApp(App[None]):
     """TUI conversacional full-screen estilo Kimi Code / Claude Code."""
 
-    CSS = """
-    Screen { layout: horizontal; background: $background; }
-    #header { height: 1; layout: horizontal; background: $surface; }
-    #header-brand { width: auto; color: $primary; padding: 0 1; }
-    #header-breadcrumb { width: 1fr; layout: horizontal; }
-    .breadcrumb-segment { width: auto; min-width: 5; height: 1; padding: 0 1; }
-    #main { width: 1fr; layout: vertical; }
-    #chat { height: 1fr; background: $background; border: solid $surface; padding: 0 1; }
-    #chat > Vertical { height: auto; }
-    #jump-bottom {
-        height: 1; min-height: 1; width: 100%; display: none;
-        background: $primary-darken-2; color: $text; border: none;
-    }
-    #jump-bottom:hover { background: $primary; }
-    #working { height: auto; display: none; border-top: solid $primary-lighten-2; padding: 0 1; }
-    #working.visible { display: block; }
-    .working-row { height: auto; layout: horizontal; }
-    #mode-badge { width: auto; padding: 0 1; }
-    #step-text { width: 1fr; content-align-vertical: middle; }
-    #tool-badge { width: auto; padding: 0 1; }
-    #completer { height: auto; max-height: 10; display: none; background: $surface; }
-    #completer.visible { display: block; }
-    #search-bar { height: auto; display: none; padding: 0 1; background: $surface; }
-    #search-bar.visible { display: block; }
-    #search-input { width: 1fr; }
-    #search-close { width: auto; }
-    #predictor { height: auto; display: none; color: $text-muted; padding: 0 1; }
-    #predictor.visible { display: block; }
-    #input {
-        height: auto; max-height: 8; min-height: 3;
-        background: $surface; border-top: solid $primary; padding: 0 1;
-    }
-    #input:focus { border: double $primary; }
-    #status { height: 1; background: $surface; color: $text; padding: 0 1; }
-    #todo-panel { width: 30; display: none; border-left: solid $primary; background: $surface; }
-    #todo-panel.visible { display: block; }
-    .user-msg {
-        margin: 0 2 0 8; padding: 0 1;
-        background: $surface-lighten-1; border-left: thick $success;
-    }
-    .assistant-msg {
-        margin: 0 8 0 2; padding: 0 1;
-        background: $surface; border-left: thick $accent;
-    }
-    .system-msg { margin: 0 4 0 4; color: $text-muted; }
-    .tool-msg { margin: 0 10 0 10; color: $text-muted; }
-    .assistant-header { height: auto; }
-    .assistant-spacer { width: 1fr; }
-    .copy-button { width: auto; height: 1; min-height: 1; border: none; }
-    .thinking-badge { width: auto; height: 1; color: $warning; content-align-vertical: middle; }
-    .thinking-body { padding: 0 1; color: $warning; background: $surface-darken-1; }
-    Collapsible { background: transparent; border: none; }
-    .confirmation-row { height: auto; layout: horizontal; }
-    .confirmation-row Button { width: 1fr; }
-    .todo-header { height: 1; padding: 0 1; text-style: bold; }
-    .todo-item { height: auto; padding: 0 1; }
-    .todo-active { color: #22c55e; }
-    .todo-done { color: #64748b; text-style: strike; }
-    .todo-failed { color: #ef4444; }
-    .picker {
-        layer: popup; dock: top; height: auto; max-height: 18; width: 100%;
-        display: none; background: $surface-darken-1; border: solid $primary;
-        padding: 0 1;
-    }
-    .picker.visible { display: block; }
-    .picker-header { height: 1; text-style: bold; padding: 0 1; }
-    .picker-body { height: auto; layout: horizontal; }
-    #picker-options { width: 2fr; height: auto; max-height: 10; }
-    #picker-preview { width: 1fr; height: auto; max-height: 10; color: $text-muted; }
-    .picker-actions { height: auto; layout: horizontal; }
-    .picker-actions Button { width: 1fr; }
-    """
+    CSS_PATH = "app.tcss"
 
     BINDINGS = [
         Binding("ctrl+c", "quit", "Quit"),

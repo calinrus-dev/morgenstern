@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from importlib.resources import files
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -266,7 +267,7 @@ def test_historial_recargado_conserva_el_pensamiento() -> None:
 
 def test_css_burbujas_diferenciadas() -> None:
     """Las burbujas user/assistant/system/tool tienen fondos y bordes propios."""
-    css = MorgenTextualApp.CSS
+    css = files("herramientas.conversational_cli").joinpath("app.tcss").read_text()
     assert ".user-msg" in css and "border-left: thick $success" in css
     assert ".assistant-msg" in css and "border-left: thick $accent" in css
     assert ".system-msg" in css and "$text-muted" in css
