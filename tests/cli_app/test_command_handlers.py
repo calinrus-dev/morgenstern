@@ -77,7 +77,7 @@ class MockSession:
             proyecto="demo",
             arco=None,
             capitulo=None,
-            ruta=Path("/tmp/demo"),
+            ruta=(tmp_path or Path.cwd()) / "proyectos" / "demo",
         )
         self.chat_history: list[dict[str, Any]] = []
         self.chat_session = "default"
@@ -391,7 +391,7 @@ async def test_cmd_redactar(session: MockSession, view: MockView) -> None:
         proyecto="demo",
         arco="001_arco",
         capitulo="001_cap",
-        ruta=Path("/tmp"),
+        ruta=Path.cwd(),
     )
     target = "herramientas.cli_app.commands.chapter_commands.use_cases.redactar_capitulo"
     with patch(target) as mock_uc:
@@ -406,7 +406,7 @@ async def test_cmd_validar(session: MockSession, view: MockView) -> None:
         proyecto="demo",
         arco="001_arco",
         capitulo="001_cap",
-        ruta=Path("/tmp"),
+        ruta=Path.cwd(),
     )
     target = "herramientas.cli_app.commands.chapter_commands.use_cases.validar_capitulo"
     with patch(target) as mock_uc:
@@ -445,7 +445,7 @@ async def test_cmd_exportar_capitulo(session: MockSession, view: MockView) -> No
         proyecto="demo",
         arco="001_arco",
         capitulo="001_cap",
-        ruta=Path("/tmp"),
+        ruta=Path.cwd(),
     )
     target = "herramientas.cli_app.commands.export_commands.use_cases.exportar_capitulo"
     with patch(target) as mock_uc:
@@ -479,7 +479,7 @@ async def test_cmd_chat_gestionar(session: MockSession, view: MockView) -> None:
         proyecto="demo",
         arco="001_arco",
         capitulo="001_cap",
-        ruta=Path("/tmp"),
+        ruta=Path.cwd(),
     )
     target = "herramientas.cli_app.commands.chat_commands.gestionar_chat"
     with patch(target, new=AsyncMock()) as mock_gestionar:
@@ -494,7 +494,7 @@ async def test_cmd_sesiones(session: MockSession, view: MockView) -> None:
         proyecto="demo",
         arco="001_arco",
         capitulo="001_cap",
-        ruta=Path("/tmp"),
+        ruta=Path.cwd(),
     )
     target = "herramientas.cli_app.commands.chat_commands.gestionar_chat"
     with patch(target, new=AsyncMock()) as mock_gestionar:

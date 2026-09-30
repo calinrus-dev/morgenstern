@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from herramientas import bricks
 from herramientas.conversational_cli.app import MorgenTextualApp
 
 
@@ -87,6 +88,7 @@ async def test_project_picker_has_create_button() -> None:
 @pytest.mark.asyncio
 async def test_navigation_commands_with_args_still_execute() -> None:
     """/project <slug> sigue cambiando de proyecto sin abrir picker."""
+    bricks.init_proyecto("demo")
     app = MorgenTextualApp()
     async with app.run_test() as pilot:
         app.input_box.text = "/project demo"

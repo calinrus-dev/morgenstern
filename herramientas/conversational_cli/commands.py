@@ -59,6 +59,8 @@ def cmd_help(ctx: CommandContext, _args: str) -> None:
         "Ctrl+H chats · Ctrl+Shift+N nuevo chat · Ctrl+Shift+P nuevo proyecto\n"
         "[dim]Chat:[/dim] PgUp/PgDn/Home/End navegan el chat al enfocarlo (click) · "
         "Ctrl+U/Ctrl+D página arriba/abajo del chat · Esc cancela la generación\n\n"
+        "[cyan]/settings[/cyan] configuración visual (F2) · "
+        "[cyan]/explorer[/cyan] explorador (Ctrl+W) · F1 catálogo de herramientas\n\n"
         "[bold]Navegación[/bold]\n"
         "[cyan]/project[/cyan] / [cyan]/projects[/cyan]  selector interactivo de proyectos\n"
         "[cyan]/global[/cyan]           vuelve al modo sin proyecto\n"
@@ -396,17 +398,18 @@ def _format_plan(plan: list[dict[str, Any]]) -> str:
 
 async def cmd_accept(ctx: CommandContext, _args: str) -> None:
     """Aplica la confirmación pendiente o ejecuta un plan de autopilot."""
-    confirmation = ctx.session.resolve_pending_confirmation(accepted=True)
+    pending = ctx.session.store.pending_confirmations
+    confirmation = pending[0] if pending else None
     if confirmation is not None:
         if confirmation.tool_name == "init_project":
             await _apply_init_project(ctx, confirmation)
-            return
-        if confirmation.tool_name in NO_STAGING_TOOLS:
+        elif confirmation.tool_name in NO_STAGING_TOOLS:
             _apply_structure_creation(ctx, confirmation)
-            return
-        proyecto = _require_project(ctx)
-        ruta = ArtifactService(proyecto).aplicar(confirmation.task_id)
-        ctx.post_system(f"Aplicado: {ruta}")
+        else:
+            proyecto = _require_project(ctx)
+            ruta = ArtifactService(proyecto).aplicar(confirmation.task_id)
+            ctx.post_system(f"Aplicado: {ruta}")
+        ctx.session.resolve_pending_confirmation(accepted=True)
         return
 
     plan = ctx.session.pending_autopilot_plan
@@ -460,19 +463,20 @@ def _apply_structure_creation(ctx: CommandContext, confirmation: Confirmation) -
 
 async def cmd_deny(ctx: CommandContext, _args: str) -> None:
     """Rechaza la confirmación pendiente o cancela el plan de autopilot."""
-    confirmation = ctx.session.resolve_pending_confirmation(accepted=False)
+    pending = ctx.session.store.pending_confirmations
+    confirmation = pending[0] if pending else None
     if confirmation is not None:
         if confirmation.tool_name == "init_project":
             ctx.post_system(
                 f"Creación de proyecto rechazada: {confirmation.task_id}"
             )
-            return
-        if confirmation.tool_name in NO_STAGING_TOOLS:
+        elif confirmation.tool_name in NO_STAGING_TOOLS:
             ctx.post_system(f"Creación descartada: {confirmation.task_id}")
-            return
-        proyecto = _require_project(ctx)
-        ArtifactService(proyecto).rechazar(confirmation.task_id)
-        ctx.post_system(f"Rechazado: {confirmation.task_id}")
+        else:
+            proyecto = _require_project(ctx)
+            ArtifactService(proyecto).rechazar(confirmation.task_id)
+            ctx.post_system(f"Rechazado: {confirmation.task_id}")
+        ctx.session.resolve_pending_confirmation(accepted=False)
         return
 
     if ctx.session.pending_autopilot_plan is not None:
@@ -755,7 +759,7 @@ async def _cmd_create_level(
     ctx: CommandContext, pos: list[str], flags: dict[str, str]
 ) -> None:
     proyecto = _require_project(ctx)
-    if len(pos) < 2:
+    if not pos:
         raise ValueError(
             "Uso: /create level <slugs_padres...> <slug> [--titulo ...]"
         )
@@ -886,6 +890,22 @@ def cmd_provider(ctx: CommandContext, _args: str) -> None:
     ctx.post_system("\n".join(lineas))
 
 
+def cmd_settings(ctx: CommandContext, _args: str) -> None:
+    """Abre configuración en la TUI o explica dónde editarla en modo headless."""
+    if ctx.open_settings is not None:
+        ctx.open_settings()
+    else:
+        ctx.post_system("Configura LLM_PROVIDER y LLM_MODEL en .env o abre morgenstern y pulsa F2.")
+
+
+def cmd_explorer(ctx: CommandContext, _args: str) -> None:
+    """Alterna el explorador en la TUI."""
+    if ctx.toggle_explorer is not None:
+        ctx.toggle_explorer()
+    else:
+        ctx.post_system("El explorador está disponible en morgenstern (Ctrl+W).")
+
+
 def cmd_fallback(ctx: CommandContext, args: str) -> None:
     """Muestra el estado del fallback local."""
     enabled, provider = _fallback_status()
@@ -921,7 +941,7 @@ def _app_activa() -> Any | None:
 
 def cmd_theme(ctx: CommandContext, args: str) -> None:
     """Alterna entre tema claro y oscuro."""
-    modo = args.strip().lower() or "oscuro"
+    modo = args.strip().lower() or ("claro" if theme_mod.current_theme() == "oscuro" else "oscuro")
     if modo not in {"claro", "oscuro"}:
         ctx.post_error("Modos soportados: claro, oscuro")
         return
@@ -1098,6 +1118,8 @@ def cmd_history(ctx: CommandContext, args: str) -> None:
 
 
 COMMAND_HANDLERS: dict[str, CommandHandler] = {
+    "/settings": cmd_settings,
+    "/explorer": cmd_explorer,
     # Ayuda y sesión
     "/help": cmd_help,
     "/exit": cmd_exit,
@@ -1156,6 +1178,14 @@ async def execute_command(ctx: CommandContext, command: str, args: str) -> Any:
         ctx.post_error(f"Comando desconocido: {command}")
         return None
     try:
+        if command in {"/project", "/projects", "/global", "/node", "/nodes", "/chat", "/chats",
+                       "/clear", "/restore", "/model", "/models"} and (
+            ctx.session.store.pending_confirmations
+            or ctx.session.pending_autopilot_plan is not None
+        ):
+            raise ValueError(
+                "Acepta o rechaza los cambios pendientes antes de cambiar de contexto."
+            )
         result = handler(ctx, args)
         if hasattr(result, "__await__"):
             return await result

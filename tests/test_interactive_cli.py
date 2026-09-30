@@ -68,7 +68,7 @@ class MockSession:
     def __init__(self) -> None:
         self.active_project: str | None = "demo"
         self.active_node: Any = SimpleNamespace(
-            tipo="obra", proyecto="demo", arco=None, capitulo=None, ruta=Path("/tmp/demo")
+            tipo="obra", proyecto="demo", arco=None, capitulo=None, ruta=Path.cwd() / "demo"
         )
         self.chat_history: list[dict[str, Any]] = []
         self.chat_session = "default"

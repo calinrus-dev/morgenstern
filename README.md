@@ -6,6 +6,40 @@ Este repositorio no es un bloc de notas creativo. Es un sistema industrial de ma
 
 El código no escribe la historia. El código controla la fábrica.
 
+## Aplicación de trabajo
+
+Abre `morgenstern` para usar la interfaz Textual. Para probarla sin llamadas a una API:
+
+```powershell
+.\.venv\Scripts\python.exe -m herramientas.conversational_cli.main --provider mock
+```
+
+- **Explorador de proyectos**: selecciona un proyecto, abre su árbol y navega por los niveles
+  de su esquema. Los documentos se abren en un visor de solo lectura; **Adjuntar al chat**
+  prepara un borrador y no envía nada hasta que pulses Enviar.
+- **Crear sin memorizar comandos**: el botón `+` abre un formulario de proyecto. `+ Nivel`
+  crea un hijo del nodo activo, o un hermano cuando estás en una hoja. Ambos muestran un
+  preview y esperan **Aceptar / Rechazar** antes de escribir, usando Bricks.
+- **Configuración (F2)**: proveedor, modelo personalizado, tema y respaldo local. Se aplica
+  a la sesión; guardar en `.env` es opcional y explícito. Las claves no se muestran ni se
+  editan aquí: se configuran con `morgen config` o en el `.env` local.
+- **Chat y herramientas**: el botón CHAT/AUTO indica si la IA puede invocar herramientas.
+  F1 abre el catálogo del registro activo, con búsqueda, descripciones y parámetros.
+  Las aprobaciones pendientes permanecen visibles junto al editor.
+- **Acciones directas**: chats, estado, borrador y exportación están en la barra superior.
+  Borrador solo se habilita en un nivel hoja. Ctrl+W alterna el explorador; en ventanas
+  estrechas se oculta inicialmente para dejar espacio al chat.
+
+Enter envía; Shift+Enter añade una línea. Escape/Detener cancela la respuesta del agente
+conservando el texto parcial. Los comandos de producción se dejan terminar para no liberar
+la interfaz mientras siguen escribiendo archivos. Las preferencias no prueban la conexión
+con el proveedor: usa `morgen doctor --json` para comprobarlo, o añade `--offline` para un
+diagnóstico exclusivamente local.
+
+La navegación y lectura viven en `services/workspace_browser.py`; la persistencia de
+preferencias, en `services/ui_settings.py`; los paneles y formularios, en
+`conversational_cli/workbench.py`. El CLI headless y el motor siguen separados de la UI.
+
 ---
 
 ## Filosofía de Operación
@@ -68,7 +102,7 @@ morgenstern/
 │   │   ├── patch_agent.py             # Parches quirúrgicos ante rechazos
 │   │   ├── state_machine.py           # Máquina de estados del autopilot
 │   │   ├── task_registry.py           # Registro de tareas del planificador
-│   │   ├── tooling/                   # Jaula semántica de 6 palancas
+│   │   ├── tooling/                   # Registro de 14 herramientas de IA
 │   │   └── vector_store.py            # Backend vectorial sqlite-vec
 │   ├── conversational_cli/            # TUI conversacional full-screen estilo Claude Code
 │   │   ├── main.py                    # Entry point `morgen-tui` / `morgenstern`
@@ -763,6 +797,18 @@ Para forzar una sola voz:
 ```bash
 .venv/Scripts/python.exe -m pytest tests/ -v
 ```
+
+El runner usa automáticamente hasta **4 procesos** (`pytest-xdist`, reparto `worksteal`),
+también en CI y en el hook de pre-commit. Cada prueba tiene su propio directorio temporal:
+las rutas relativas, proyectos, logs, caché y distribución quedan fuera del repositorio.
+No se carga el `.env` personal ni se heredan claves de proveedores en las pruebas unitarias.
+Los temporales se eliminan al terminar, tanto si las pruebas pasan como si fallan; no hace
+falta borrar carpetas de `proyectos/` a mano. Un cierre forzado del proceso desde el sistema
+operativo puede impedir la limpieza.
+
+Para depurar en serie: `python -m pytest tests/ -n 0 -q`. Para conservar los temporales de
+una ejecución: añade `-o tmp_path_retention_policy=all -o tmp_path_retention_count=1`.
+La cobertura sigue siendo obligatoria en la suite completa.
 
 ---
 

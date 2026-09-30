@@ -153,21 +153,16 @@ class MorgenSession:
 
     def change_llm(self, proveedor: str | None, modelo: str | None) -> None:
         """Cambia proveedor y/o modelo del cliente LLM en caliente."""
-        self._llm_provider = proveedor
-        self._llm_model = modelo
         try:
-            self.llm_client = crear_cliente_llm(
-                self._llm_provider or os.getenv("LLM_PROVIDER"),
-                self._llm_model,
-            )
-            self.context_shield = ContextShield(
-                modelo=getattr(self.llm_client, "model", None),
-                llm_client=self.llm_client,
-            )
+            client = crear_cliente_llm(proveedor or os.getenv("LLM_PROVIDER"), modelo)
+            shield = ContextShield(modelo=getattr(client, "model", None), llm_client=client)
         except Exception as exc:
             logger.warning("No se pudo cambiar el modelo: %s", exc)
-            self.llm_client = None
-            self.context_shield = ContextShield()
+            raise
+        self._llm_provider = proveedor
+        self._llm_model = modelo
+        self.llm_client = client
+        self.context_shield = shield
 
     # ── Chat ─────────────────────────────────────────────────────────────────
 

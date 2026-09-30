@@ -53,7 +53,20 @@ En lugar de editar `.env` a mano, usa el asistente interactivo:
 morgen config
 ```
 
-Si prefieres el bucle interactivo, al ejecutar `morgenstern` sin configuración se lanza el asistente de bienvenida que genera `.env` y recarga el motor en caliente.
+En la aplicación `morgenstern`, pulsa **F2** o **Configurar** para elegir proveedor,
+modelo, tema y respaldo local. Marca **Guardar preferencias** si quieres persistirlos en
+`.env`; de lo contrario solo afectan a esta sesión. Las claves se introducen con
+`morgen config` o editando el `.env` local, nunca en el chat.
+
+El explorador lateral permite abrir proyectos y documentos. El botón `+` muestra un
+formulario de proyecto; `+ Nivel` respeta el esquema activo. Revisa el preview y pulsa
+**Aceptar** para materializarlo. **Adjuntar al chat** en el visor solo prepara el mensaje:
+el contenido se comparte con el proveedor cuando lo envías (hasta 50 KiB por archivo).
+
+**CHAT** conversa sin herramientas; **AUTO** permite usar el registro del agente. Puedes
+inspeccionar las capacidades disponibles con **F1** y consultar los comandos con `/help`.
+`/settings` abre configuración y `/explorer` alterna el árbol. Los comandos existentes
+siguen funcionando. Usa `morgenstern --provider mock` para explorar la interfaz sin red.
 
 ### Diagnóstico
 

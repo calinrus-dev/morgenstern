@@ -224,12 +224,18 @@ def _mock_response_para_url(url: str) -> AsyncMock:
 
 
 @pytest.mark.asyncio
-async def test_doctor_api_no_activa_fallida_es_warn():
+async def test_doctor_api_no_activa_fallida_es_warn(tmp_path: Path):
+    (tmp_path / "proyectos").mkdir()
     with (
+        patch.object(
+            doctor, "_check_sqlite_vec", return_value=doctor.CheckResult("sqlite", "OK", "")
+        ),
+        patch.object(doctor, "_check_ffmpeg_ffprobe", return_value=[]),
         patch.dict(
             "os.environ",
             {
                 "LLM_PROVIDER": "kimi",
+                "KIMI_API_KEY": "fake-key",
                 "OPENAI_API_KEY": "fake-key",
                 "OPENAI_BASE_URL": "https://api.openai.com/v1",
             },

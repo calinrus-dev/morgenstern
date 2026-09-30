@@ -1,8 +1,31 @@
 Screen { layout: horizontal; background: $background; }
+#workspace { width: 30; background: $surface; border-right: solid $primary-darken-2; }
+.workspace-title { height: 2; padding: 0 1; text-style: bold; color: $primary; }
+.workspace-buttons { height: 3; }
+.workspace-buttons Button { min-width: 3; width: 1fr; }
+#workspace-summary { height: auto; max-height: 5; padding: 1; color: $text-muted; }
+#workspace-tree { height: 1fr; padding: 0 1; scrollbar-size: 1 1; }
+#workspace-hint { height: 3; padding: 0 1; color: $text-muted; }
+.compact #workspace { display: none; }
+#toolbar { height: 3; background: $surface; }
+#toolbar Button { min-width: 3; width: auto; padding: 0 1; border: none; }
+#toolbar Button:hover { background: $primary-darken-2; }
+#toolbar-workspace { color: $primary; }
+#composer-actions { height: 3; background: $surface; }
+#composer-actions Button { min-width: 7; width: auto; padding: 0 1; }
+#composer-hint { width: 1fr; height: 3; content-align: left middle; color: $text-muted; }
+.compact #composer-hint { display: none; }
+.compact #composer-send { width: 1fr; }
+#approval-bar { display: none; height: auto; background: $warning 12%; }
+#approval-label { width: 1fr; height: auto; padding: 1; color: $warning; }
+#approval-bar Button { width: auto; min-width: 10; }
 #header { height: 1; layout: horizontal; background: $surface; }
 #header-brand { width: auto; color: $primary; padding: 0 1; }
 #header-breadcrumb { width: 1fr; layout: horizontal; }
-.breadcrumb-segment { width: auto; min-width: 5; height: 1; padding: 0 1; }
+.breadcrumb-segment {
+    width: auto; max-width: 28; min-width: 5; height: 1; min-height: 1;
+    border: none; padding: 0 1; color: $primary;
+}
 #main { width: 1fr; layout: vertical; }
 #chat { height: 1fr; background: $background; border: solid $surface; padding: 0 1; }
 #chat > Vertical { height: auto; }

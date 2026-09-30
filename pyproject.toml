@@ -99,7 +99,9 @@ select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--ignore=tests/integration --cov=herramientas --cov-report=term-missing --cov-fail-under=75"
+addopts = "-n auto --maxprocesses=4 --dist=worksteal --ignore=tests/integration --cov=herramientas --cov-report=term-missing --cov-fail-under=75"
+tmp_path_retention_count = 0
+tmp_path_retention_policy = "none"
 asyncio_mode = "auto"
 markers = [
     "smoke: tests de contrato rápidos que no miden cobertura",

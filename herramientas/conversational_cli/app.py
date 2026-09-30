@@ -4,20 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime
+from pathlib import Path
 from typing import Any, cast
 
 from rich.align import Align
 from rich.console import RenderableType
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.events import Key, MouseScrollDown, MouseScrollUp, Paste
+from textual.events import Key, MouseScrollDown, MouseScrollUp, Paste, Resize
 from textual.message import Message as TextualMessage
 from textual.reactive import reactive
 from textual.theme import Theme as TextualTheme
@@ -45,6 +48,15 @@ from herramientas.conversational_cli.renderer import (
     fusionar_pensamiento,
 )
 from herramientas.conversational_cli.session import ConversationalSession
+from herramientas.conversational_cli.workbench import (
+    CreateScreen,
+    DocumentScreen,
+    SettingsScreen,
+    ToolsScreen,
+    WorkspacePanel,
+)
+from herramientas.paths import ROOT_DIR
+from herramientas.services.ui_settings import save_settings, settings_environment
 from herramientas.services.use_cases import UseCaseCallbacks
 
 logger = logging.getLogger("morgenstern.conversational_cli.app")
@@ -81,7 +93,7 @@ class SnippetTextArea(TextArea):
             event.stop()
             event.prevent_default()
 
-    SNIPPET_RE = re.compile(r"\[Pasted Text \d+ líneas\]")
+    SNIPPET_RE = re.compile(r"\[Pasted Text(?: #\d+)? \d+ líneas\]")
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -99,9 +111,9 @@ class SnippetTextArea(TextArea):
             return
 
         self._snippet_counter += 1
-        marker = f"[Pasted Text {len(lines)} líneas]"
+        marker = f"[Pasted Text #{self._snippet_counter} {len(lines)} líneas]"
         self._snippets[marker] = event.text
-        edit = self.insert(marker, self.selection.start)
+        edit = self.replace(marker, *self.selection)
         self.move_cursor(edit.end_location)
         self.focus()
 
@@ -224,9 +236,7 @@ class ChatPane(VerticalScroll):
     def on_mount(self) -> None:
         self.anchor()
 
-    def add(
-        self, content: RenderableType | Widget, *, classes: str = ""
-    ) -> None:
+    def add(self, content: RenderableType | Widget, *, classes: str = "") -> None:
         if isinstance(content, Widget):
             self.mount(content)
         else:
@@ -340,9 +350,7 @@ class TodoPanel(Vertical):
 class ConfirmationWidget(Vertical):
     """Widget interactivo para aceptar o rechazar una confirmación pendiente."""
 
-    def __init__(
-        self, confirmation: Any, app_ref: MorgenTextualApp, *, classes: str = ""
-    ) -> None:
+    def __init__(self, confirmation: Any, app_ref: MorgenTextualApp, *, classes: str = "") -> None:
         super().__init__(classes=classes)
         self.confirmation = confirmation
         self._app_ref = app_ref
@@ -353,11 +361,14 @@ class ConfirmationWidget(Vertical):
             yield Button("✗ Rechazar", id="confirm-deny", variant="error")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        pending = self._app_ref.session.store.pending_confirmations
+        if not pending or pending[0] is not self.confirmation:
+            self._app_ref.notify("Esta confirmación ya no está activa.", severity="warning")
+            self.remove()
+            return
         command = "/accept" if event.button.id == "confirm-accept" else "/deny"
-        self._app_ref.run_worker(
-            execute_command(self._app_ref._command_context, command, "")
-        )
-        self.remove()
+        self._app_ref.submit_command(command)
 
 
 class BreadcrumbHeader(Horizontal):
@@ -373,10 +384,13 @@ class BreadcrumbHeader(Horizontal):
         Cada segmento es (label, action_id) donde action_id puede ser
         'project', 'node', 'chat' o 'model'.
         """
+        if segments == getattr(self, "_segments", None):
+            return
+        self._segments = segments
         container = self.query_one("#header-breadcrumb", Horizontal)
         container.remove_children()
         for label, action_id in segments:
-            btn = Button(label, classes="breadcrumb-segment")
+            btn = Button(Text(label), classes="breadcrumb-segment", tooltip=label)
             btn.action_id = action_id  # type: ignore[attr-defined]
             container.mount(btn)
 
@@ -425,6 +439,9 @@ class MorgenTextualApp(App[None]):
         Binding("ctrl+f", "show_search", "Search"),
         Binding("ctrl+u", "chat_page_up", "Chat ↑"),
         Binding("ctrl+d", "chat_page_down", "Chat ↓"),
+        Binding("ctrl+w", "toggle_workspace", "Explorador"),
+        Binding("f2", "show_settings", "Configuración"),
+        Binding("f1", "show_tools", "Herramientas"),
     ]
 
     mode: reactive[str] = reactive("CHAT")
@@ -440,6 +457,7 @@ class MorgenTextualApp(App[None]):
         self._llm_provider = llm_provider
         self._llm_model = llm_model
         self._agent_task: asyncio.Task[None] | None = None
+        self._active_command: str | None = None
         self.session = ConversationalSession(
             llm_provider=llm_provider,
             llm_model=llm_model,
@@ -462,11 +480,22 @@ class MorgenTextualApp(App[None]):
             open_node_picker=self.action_show_node_picker,
             open_model_picker=self.action_show_model_picker,
             open_chat_picker=self.action_show_chat_picker,
+            open_settings=self.action_show_settings,
+            toggle_explorer=self.action_toggle_workspace,
         )
 
     def compose(self) -> ComposeResult:
+        yield WorkspacePanel(id="workspace")
         with Vertical(id="main"):
             yield BreadcrumbHeader(id="header")
+            with Horizontal(id="toolbar"):
+                yield Button("☰", id="toolbar-workspace", tooltip="Explorador · Ctrl+W")
+                yield Button("Chats", id="toolbar-chats", tooltip="Sesiones · Ctrl+H")
+                yield Button("Configurar", id="toolbar-settings", tooltip="Configuración · F2")
+                yield Button("Herramientas", id="toolbar-tools", tooltip="Catálogo de IA · F1")
+                yield Button("Estado", id="toolbar-status")
+                yield Button("Borrador", id="toolbar-build", tooltip="Generar el nivel hoja activo")
+                yield Button("Exportar", id="toolbar-export")
             yield SearchBar(id="search-bar")
             yield PickerModal[str](
                 "Projects",
@@ -509,21 +538,33 @@ class MorgenTextualApp(App[None]):
             yield ChatPane(id="chat")
             yield Button("↓ Nuevos mensajes", id="jump-bottom")
             yield WorkingPanel(id="working")
+            with Horizontal(id="approval-bar"):
+                yield Static("", id="approval-label", markup=False)
+                yield Button("Aceptar", id="approval-accept", variant="success")
+                yield Button("Rechazar", id="approval-deny", variant="error")
             yield SlashCompleter(id="completer")
             yield Static("", id="predictor")
             yield SnippetTextArea(
                 id="input",
                 classes="input",
                 placeholder=(
-                    "Enter sends · Shift+Enter new line · / for commands · Ctrl+P/N/M/H"
+                    "Escribe aquí · Enter envía · Shift+Enter nueva línea · @archivo adjunta"
                 ),
             )
+            with Horizontal(id="composer-actions"):
+                yield Button("CHAT", id="composer-mode", tooltip="Alternar CHAT / AUTO")
+                yield Static("Sin herramientas · / muestra comandos", id="composer-hint")
+                yield Button("Detener", id="composer-stop", variant="error", disabled=True)
+                yield Button("Enviar", id="composer-send", variant="primary")
             yield StatusBar(id="status")
         yield TodoPanel(id="todo-panel")
 
     def on_mount(self) -> None:
         self.title = "MORGENSTERN"
         self.sub_title = f"Conversational CLI v{__version__}"
+        configured_theme = os.getenv("MORGENSTERN_THEME")
+        if configured_theme in {"claro", "oscuro"}:
+            theme_mod.set_theme(configured_theme)
         self.register_theme(self._build_textual_theme())
         self.theme = "morgenstern"
         self.header = self.query_one("#header", BreadcrumbHeader)
@@ -544,6 +585,7 @@ class MorgenTextualApp(App[None]):
         self.input_box.tab_behavior = "indent"
         self.status = self.query_one("#status", StatusBar)
         self.todo_panel = self.query_one("#todo-panel", TodoPanel)
+        self.workspace = self.query_one("#workspace", WorkspacePanel)
         self.renderer.display_hook = self._display_hook
         self.renderer.print_thinking = lambda: nullcontext()  # type: ignore[method-assign]
         self._update_status()
@@ -551,7 +593,176 @@ class MorgenTextualApp(App[None]):
         self._render_history()
         self._populate_project_picker()
         self._populate_model_picker()
+        self.workspace.show_project(self.session.project, force=True)
+        self.set_class(self.size.width < 110, "compact")
         self.input_box.focus()
+
+    def on_resize(self, event: Resize) -> None:
+        """Deja espacio al chat en terminales pequeños sin perder los selectores."""
+        self.set_class(event.size.width < 110, "compact")
+
+    def action_toggle_workspace(self) -> None:
+        """Alterna el explorador, también en terminales estrechos."""
+        self.workspace.display = not self.workspace.display
+
+    def _can_change_context(self) -> bool:
+        if self.busy:
+            self.notify(
+                "Espera a que termine la operación o solicita detenerla.", severity="warning"
+            )
+            return False
+        if (
+            self.session.store.pending_confirmations
+            or self.session.pending_autopilot_plan is not None
+        ):
+            self.notify(
+                "Acepta o rechaza los cambios pendientes antes de cambiar de contexto.",
+                severity="warning",
+            )
+            return False
+        return True
+
+    def action_show_settings(self) -> None:
+        """Abre preferencias sin revelar claves ni hacer llamadas a proveedores."""
+        if not self._can_change_context():
+            return
+        llm = self.session.llm_client
+        self.push_screen(
+            SettingsScreen(
+                getattr(llm, "proveedor", os.getenv("LLM_PROVIDER", "mock")),
+                getattr(llm, "model", os.getenv("LLM_MODEL", "")),
+                theme_mod.current_theme(),
+                self._apply_settings,
+            )
+        )
+
+    def _apply_settings(self, values: dict[str, str], persist: bool) -> None:
+        if not self._can_change_context():
+            raise ValueError("Hay una operación o confirmación pendiente.")
+        morgen = self.session.morgen_session
+        previous = (
+            morgen._llm_provider,
+            morgen._llm_model,
+            morgen.llm_client,
+            morgen.context_shield,
+        )
+        try:
+            with settings_environment(values):
+                self.session.change_llm(values["LLM_PROVIDER"], values["LLM_MODEL"] or None)
+                if persist:
+                    save_settings(ROOT_DIR / ".env", values)
+        except Exception:
+            (morgen._llm_provider, morgen._llm_model, morgen.llm_client, morgen.context_shield) = (
+                previous
+            )
+            raise
+        theme_mod.set_theme(values["MORGENSTERN_THEME"])
+        self.refresh_theme()
+        self._update_status()
+        self.notify("Configuración guardada" if persist else "Configuración aplicada a esta sesión")
+
+    def action_show_tools(self) -> None:
+        """Muestra las capacidades del registro que realmente recibe el agente."""
+        from herramientas.conversational_cli.global_tools import GlobalToolRegistry
+        from herramientas.services.tooling.registry import ToolRegistry
+
+        schema = (
+            ToolRegistry(self.session.project, self.session.morgen_session.task_registry).schema()
+            if self.session.project
+            else GlobalToolRegistry(session=self.session).schema()
+        )
+        self.push_screen(ToolsScreen(schema, self.session.auto_mode))
+
+    def action_create_project(self) -> None:
+        """Abre el asistente de proyecto; el resultado pasa por /create y /accept."""
+        if self._can_change_context():
+            self.push_screen(CreateScreen(), self._create_from_form)
+
+    def action_create_node(self) -> None:
+        """Crea un hijo del nodo seleccionado, o un hermano si el nodo es hoja."""
+        if not self.session.project or not self._can_change_context():
+            return
+        from herramientas.services.work_schema import cargar_esquema_proyecto
+
+        schema = cargar_esquema_proyecto(self.session.project, root_dir=ROOT_DIR)
+        parents = self.session.slugs[:-1] if self.session.is_leaf else self.session.slugs
+        self.push_screen(
+            CreateScreen(parents=parents, level=schema.niveles[len(parents)].etiqueta),
+            self._create_from_form,
+        )
+
+    def _create_from_form(self, args: str | None) -> None:
+        if args:
+            self.submit_command("/create", args)
+
+    async def on_workspace_panel_selected(self, event: WorkspacePanel.Selected) -> None:
+        entry = event.entry
+        if entry.directory:
+            if entry.slugs is not None:
+                self._on_node_selected(entry.slugs)
+            return
+        try:
+            content, truncated = await asyncio.to_thread(self.workspace.browser.preview, entry.path)
+            self.push_screen(DocumentScreen(entry.path, content, truncated), self._attach_document)
+        except (OSError, ValueError) as exc:
+            logger.warning("No se pudo abrir el documento: %s", exc)
+            self.notify(str(exc), severity="error")
+
+    def _attach_document(self, path: Path | None) -> None:
+        if path is None:
+            return
+        if self.busy:
+            self.notify("Espera a que termine la operación para adjuntar.", severity="warning")
+            return
+        # Las comillas dobles no pueden aparecer en nombres de archivo Windows.
+        self.input_box.text += f' @"{path}" '
+        self.input_box.move_cursor(self.input_box.document.end)
+        self.input_box.focus()
+
+    def submit_command(self, command: str, args: str = "") -> None:
+        """Única puerta de ejecución para botones, atajos y comandos slash."""
+        if self.busy:
+            self.notify("Ya hay una operación en curso.", severity="warning")
+            return
+        self._active_command = command
+        self.busy = True
+        self.mode = "AUTO" if command == "/autopilot" else "TOOL"
+        self._agent_task = asyncio.create_task(self._run_command(command, args))
+
+    async def _run_command(self, command: str, args: str) -> None:
+        before = (
+            self.session.project,
+            self.session.slugs,
+            self.session.morgen_session.chat_session,
+        )
+        try:
+            await execute_command(self._command_context, command, args)
+        except SystemExit:
+            self.exit()
+        except asyncio.CancelledError:
+            logger.info("Cancelación solicitada para %s", command)
+            self._on_log("Operación interrumpida; los pasos ya completados se conservan.")
+        finally:
+            if self._is_mounted:
+                self._active_command = None
+                self.busy = False
+                after = (
+                    self.session.project,
+                    self.session.slugs,
+                    self.session.morgen_session.chat_session,
+                )
+                if before != after or command == "/clear":
+                    self._refresh_chat_view()
+                pending = self.session.store.pending_confirmations
+                for widget in self.query(ConfirmationWidget):
+                    if not pending or widget.confirmation is not pending[0]:
+                        widget.remove()
+                self.todo_panel.update(self.session.todo_items)
+                self.workspace.show_project(
+                    self.session.project, force=command in {"/accept", "/build"}
+                )
+                self._update_status()
+                self._persist_chat_on_exit()
 
     def action_toggle_todo(self) -> None:
         """Muestra u oculta el panel de tareas."""
@@ -562,6 +773,8 @@ class MorgenTextualApp(App[None]):
 
     def action_clear_chat(self) -> None:
         """Limpia el historial visible."""
+        if not self._can_change_context():
+            return
         self.session.store.clear()
         self.chat.remove_children()
         self.input_box.focus()
@@ -645,6 +858,12 @@ class MorgenTextualApp(App[None]):
 
     async def action_quit(self) -> None:
         """Guarda el chat y cierra la aplicación (Ctrl+C)."""
+        if self.busy and self._active_command not in {None, "/stream"}:
+            self.notify("Espera a que termine el comando antes de cerrar.", severity="warning")
+            return
+        if self._agent_task is not None and not self._agent_task.done():
+            self._agent_task.cancel()
+            await asyncio.gather(self._agent_task, return_exceptions=True)
         self._persist_chat_on_exit()
         await super().action_quit()
 
@@ -659,6 +878,11 @@ class MorgenTextualApp(App[None]):
         habitual (cerrar pickers/autocompletado, gestionado en ``on_key``).
         """
         task = self._agent_task
+        if self._active_command not in {None, "/stream"}:
+            self.notify(
+                "Este comando debe terminar para no dejar escrituras a medias.", severity="warning"
+            )
+            return
         if self.busy and task is not None and not task.done():
             task.cancel()
             self.notify("Generación cancelada", severity="warning")
@@ -685,10 +909,7 @@ class MorgenTextualApp(App[None]):
             logger.warning("No se pudieron listar nodos: %s", exc)
             self.node_picker.update_items([])
             return
-        items = [
-            PickerItem(label="/".join(slugs), value=tuple(slugs))
-            for _ruta, slugs in hojas
-        ]
+        items = [PickerItem(label="/".join(slugs), value=tuple(slugs)) for _ruta, slugs in hojas]
         self.node_picker.update_items(items)
 
     def _populate_model_picker(self) -> None:
@@ -761,10 +982,10 @@ class MorgenTextualApp(App[None]):
 
     def action_new_chat(self) -> None:
         """Crea una nueva sesión de chat vacía."""
+        if not self._can_change_context():
+            return
         if not self.session.is_leaf:
-            self.notify(
-                "Selecciona un nodo hoja antes de crear un chat.", severity="warning"
-            )
+            self.notify("Selecciona un nodo hoja antes de crear un chat.", severity="warning")
             return
         nombre = self.session.new_chat_session()
         self._refresh_chat_view()
@@ -779,6 +1000,8 @@ class MorgenTextualApp(App[None]):
 
     def _on_project_selected(self, proyecto: str) -> None:
         """Cambia al proyecto seleccionado."""
+        if not self._can_change_context():
+            return
         self._hide_all_pickers()
         try:
             self.session.set_active_project(proyecto)
@@ -791,23 +1014,30 @@ class MorgenTextualApp(App[None]):
 
     def _on_node_selected(self, slugs: tuple[str, ...]) -> None:
         """Cambia al nodo seleccionado."""
+        if not self._can_change_context():
+            return
         self._hide_all_pickers()
         try:
             self.session.set_active_node(slugs)
             self._refresh_chat_view()
             self._update_status()
-            self.notify(
-                f"Nodo activo: {'/'.join(slugs) or '(raíz)'}", severity="information"
-            )
+            self.notify(f"Nodo activo: {'/'.join(slugs) or '(raíz)'}", severity="information")
         except Exception as exc:
             self._on_fail(str(exc))
         self.input_box.focus()
 
     def _on_model_selected(self, selection: tuple[str, str]) -> None:
         """Cambia al modelo seleccionado."""
+        if not self._can_change_context():
+            return
         self._hide_all_pickers()
         prov, model = selection
-        self.session.change_llm(prov, model)
+        try:
+            self.session.change_llm(prov, model)
+        except Exception as exc:
+            logger.warning("No se pudo cambiar de modelo: %s", exc)
+            self.notify(str(exc), severity="error")
+            return
         self._update_status()
         self.chat.add(
             self.renderer.render_message("system", f"Modelo cambiado a {prov} / {model}"),
@@ -817,6 +1047,8 @@ class MorgenTextualApp(App[None]):
 
     def _on_chat_selected(self, sesion: str) -> None:
         """Cambia a la sesión de chat seleccionada."""
+        if not self._can_change_context():
+            return
         self._hide_all_pickers()
         try:
             self.session.switch_chat_session(sesion)
@@ -836,11 +1068,12 @@ class MorgenTextualApp(App[None]):
     def _on_project_create(self) -> None:
         """Prepara el input para crear un nuevo proyecto desde el picker."""
         self._hide_all_pickers()
-        self.action_new_project_prompt()
-        self.input_box.focus()
+        self.action_create_project()
 
     def _on_chat_delete(self, sesion: str) -> None:
         """Elimina la sesión de chat seleccionada."""
+        if not self._can_change_context():
+            return
         try:
             self.session.delete_chat_session(sesion)
             self._populate_chat_picker()
@@ -853,15 +1086,15 @@ class MorgenTextualApp(App[None]):
 
     async def action_quick_save(self) -> None:
         """Guarda el chat actual."""
-        await execute_command(self._command_context, "/save", "")
+        self.submit_command("/save")
 
     async def action_quick_export(self) -> None:
         """Exporta el nodo activo o el proyecto."""
-        await execute_command(self._command_context, "/export", "")
+        self.submit_command("/export")
 
     async def action_quick_build(self) -> None:
         """Genera un borrador del nivel hoja activo."""
-        await execute_command(self._command_context, "/build", "")
+        self.submit_command("/build")
 
     def action_show_search(self) -> None:
         """Muestra la barra de búsqueda."""
@@ -899,6 +1132,29 @@ class MorgenTextualApp(App[None]):
         elif event.button.id == "jump-bottom":
             self.chat.jump_to_bottom()
             self.input_box.focus()
+        actions: dict[str, Callable[[], Any]] = {
+            "toolbar-workspace": self.action_toggle_workspace,
+            "workspace-projects": self.action_show_project_picker,
+            "workspace-new": self.action_create_project,
+            "workspace-node": self.action_create_node,
+            "workspace-refresh": lambda: self.workspace.show_project(
+                self.session.project, force=True
+            ),
+            "toolbar-settings": self.action_show_settings,
+            "toolbar-tools": self.action_show_tools,
+            "toolbar-chats": self.action_show_chat_picker,
+            "toolbar-status": lambda: self.submit_command("/status"),
+            "toolbar-build": lambda: self.submit_command("/build"),
+            "toolbar-export": lambda: self.submit_command("/export"),
+            "composer-mode": lambda: self.submit_command("/auto"),
+            "composer-send": lambda: self.run_worker(self.action_submit_input()),
+            "composer-stop": self.action_cancel_generation,
+            "approval-accept": lambda: self.submit_command("/accept"),
+            "approval-deny": lambda: self.submit_command("/deny"),
+        }
+        if event.button.id in actions:
+            event.stop()
+            actions[event.button.id]()
 
     def action_chat_page_up(self) -> None:
         """Sube una página en el chat (Ctrl+U), útil con el input enfocado."""
@@ -928,6 +1184,8 @@ class MorgenTextualApp(App[None]):
     def _refresh_chat_view(self) -> None:
         """Recarga el chat visible desde el store de la sesión."""
         self.chat.remove_children()
+        if not len(self.session.store):
+            self._render_welcome()
         for item in self.session.store:
             renderable = self.renderer.render_item(item)
             if renderable is not None:
@@ -943,6 +1201,18 @@ class MorgenTextualApp(App[None]):
         if not self._is_mounted:
             return
         self.input_box.disabled = busy
+        for selector in (
+            "#composer-send",
+            "#composer-mode",
+            "#toolbar-export",
+            "#approval-accept",
+            "#approval-deny",
+        ):
+            self.query_one(selector, Button).disabled = busy
+        self.query_one("#composer-stop", Button).disabled = (
+            not busy or self._active_command not in {None, "/stream"}
+        )
+        self.query_one("#toolbar-build", Button).disabled = busy or not self.session.is_leaf
         self.working.styles.display = "block" if busy else "none"
         if not busy:
             self.mode = "CHAT"
@@ -960,7 +1230,10 @@ class MorgenTextualApp(App[None]):
         banner = Align.center(
             Panel(
                 f"[bold {color}]MORGENSTERN[/bold {color}] [dim]v{__version__}[/dim]\n"
-                "CLI conversacional de producción literaria\n\n"
+                "Tu espacio de trabajo editorial con IA\n\n"
+                "[bold]1.[/bold] Abre o crea un proyecto en el explorador.\n"
+                "[bold]2.[/bold] Selecciona un nivel y consulta sus documentos.\n"
+                "[bold]3.[/bold] Conversa en CHAT; activa AUTO para usar herramientas.\n\n"
                 "[dim]Enter envía · Shift+Enter nueva línea · / comandos ([/dim]"
                 "[bold]/help[/bold][dim]) · Esc cancela\n"
                 "Ctrl+T tareas · Ctrl+P/N/M/H selectores · Ctrl+L limpiar · "
@@ -995,28 +1268,47 @@ class MorgenTextualApp(App[None]):
             self.status.status_text = message
             return
         parts: list[str] = []
-        parts.append(f"mode:[bold]{self.mode}[/bold]")
-        if self.session.project:
-            parts.append(f"project:[bold]{self.session.project}[/bold]")
-            if self.session.slugs:
-                parts.append(f"node:{ '/'.join(self.session.slugs)}")
-            chat = self.session.morgen_session.chat_session
-            parts.append(f"chat:[bold]{chat}[/bold]")
-        else:
-            parts.append("project:[bold]GLOBAL[/bold]")
+        parts.append(f"[bold]{self.mode}[/bold]")
         llm = self.session.llm_client
-        prov = getattr(llm, "proveedor", "?") if llm else "?"
-        model = getattr(llm, "model", "?") if llm else "?"
-        parts.append(f"model:{prov}/{model}")
+        prov = getattr(llm, "proveedor", "?") if llm else "sin proveedor"
+        model = getattr(llm, "model", "?") if llm else "configura con F2"
+        parts.append(escape(f"{prov}/{model}"))
+        if self.session.project:
+            parts.append(escape(self.session.project))
+            if self.session.slugs:
+                parts.append(escape(self.session.slugs[-1]))
+            chat = self.session.morgen_session.chat_session
+            parts.append(f"chat:{escape(chat)}")
+        else:
+            parts.append("GLOBAL")
         if self.session.goal:
-            parts.append(f"goal:{self.session.goal[:30]}")
+            parts.append(f"goal:{escape(self.session.goal[:30])}")
         if self.session.auto_mode:
             parts.append("[bold green]AUTO[/bold green]")
         enabled, provider = fallback_status()
         if enabled:
             parts.append(f"[bold {theme_mod.THEME.thinking_color}]FALLBACK:{provider}[/]")
-        self.status.status_text = "  ".join(parts)
+        self.status.status_text = " │ ".join(parts)
         self._update_breadcrumb()
+        self.workspace.show_project(self.session.project)
+        self.query_one("#toolbar-build", Button).disabled = self.busy or not self.session.is_leaf
+        self.query_one("#composer-mode", Button).label = (
+            "AUTO" if self.session.auto_mode else "CHAT"
+        )
+        self.query_one("#composer-hint", Static).update(
+            "Herramientas habilitadas · cambios sujetos a aprobación"
+            if self.session.auto_mode
+            else "Sin herramientas · / muestra comandos"
+        )
+        pending = self.session.store.pending_confirmations
+        plan = self.session.pending_autopilot_plan
+        self.query_one("#approval-bar").display = bool(pending) or plan is not None
+        label = (
+            f"Revisar: {pending[0].tool_name} · {pending[0].task_id}"
+            if pending
+            else f"Plan de autopilot · {len(plan or [])} tareas"
+        )
+        self.query_one("#approval-label", Static).update(label)
 
     def _update_breadcrumb(self) -> None:
         """Actualiza el breadcrumb del header con los contextos activos."""
@@ -1025,7 +1317,7 @@ class MorgenTextualApp(App[None]):
         segments: list[tuple[str, str]] = []
         if self.session.project:
             segments.append((self.session.project, "project"))
-            node_label = "/".join(self.session.slugs) if self.session.slugs else "raíz"
+            node_label = self.session.slugs[-1] if self.session.slugs else "raíz"
             segments.append((node_label, "node"))
             if self.session.is_leaf:
                 segments.append((self.session.morgen_session.chat_session, "chat"))
@@ -1041,6 +1333,8 @@ class MorgenTextualApp(App[None]):
         await self.action_submit_input()
 
     async def action_submit_input(self) -> None:
+        if self.busy:
+            return
         raw_text = self.input_box.text
         text = self.input_box.expand_snippets(raw_text).strip()
         self.input_box.text = ""
@@ -1063,23 +1357,14 @@ class MorgenTextualApp(App[None]):
                 "/node": self.action_show_node_picker,
                 "/chat": self.action_show_chat_picker,
                 "/model": self.action_show_model_picker,
+                "/settings": self.action_show_settings,
+                "/explorer": self.action_toggle_workspace,
             }
             if command in nav_pickers and not args.strip():
                 nav_pickers[command]()
                 return
 
-            mode = "TOOL" if command in ("/build", "/export") else "CHAT"
-            if command == "/autopilot":
-                mode = "AUTO"
-            self.mode = mode
-            self.busy = True
-            try:
-                await execute_command(self._command_context, command, args)
-            except SystemExit:
-                self.exit()
-            finally:
-                self.busy = False
-                self.todo_panel.update(self.session.todo_items)
+            self.submit_command(command, args)
             return
 
         timestamp = datetime.now().strftime("%H:%M")
@@ -1093,9 +1378,7 @@ class MorgenTextualApp(App[None]):
         start_len = len(self.session.store)
         self._agent_task = asyncio.create_task(self._run_agent(text, attachments, start_len))
 
-    async def _run_agent(
-        self, user_text: str, attachments: list[str], start_len: int
-    ) -> None:
+    async def _run_agent(self, user_text: str, attachments: list[str], start_len: int) -> None:
         streaming_widget = StreamingMessage()
         self.chat.add(streaming_widget, classes="assistant-msg")
 
@@ -1113,18 +1396,25 @@ class MorgenTextualApp(App[None]):
             # Cancelación del usuario (Escape): no es un error del agente.
             logger.info("Generación cancelada por el usuario")
             if self._is_mounted:
+                partial = streaming_widget.interrupt()
+                if partial:
+                    self.session.store.add_assistant(partial)
                 aviso = "⚠ Generación cancelada por el usuario."
                 self.session.store.add_system(aviso)
-                self.chat.add(
-                    self.renderer.render_message("system", aviso), classes="system-msg"
-                )
+                self.chat.add(self.renderer.render_message("system", aviso), classes="system-msg")
             return
         except Exception as exc:
+            logger.exception("Falló la respuesta del agente")
+            partial = streaming_widget.interrupt()
+            if partial:
+                self.session.store.add_assistant(partial)
             self._on_fail(str(exc))
             return
         finally:
             if self._is_mounted:
                 self.busy = False
+                self._update_status()
+                self._persist_chat_on_exit()
 
         if not self._is_mounted:
             return
@@ -1150,9 +1440,9 @@ class MorgenTextualApp(App[None]):
                 self.renderer.render_confirmation(confirmation),
                 classes="system-msg",
             )
-            self.chat.add(
-                ConfirmationWidget(confirmation, self), classes="system-msg"
-            )
+            self.chat.add(ConfirmationWidget(confirmation, self), classes="system-msg")
+        self._update_status()
+        self._persist_chat_on_exit()
 
     def _render_cost(self, cost: Any) -> None:
         if cost is None or not self._is_mounted:

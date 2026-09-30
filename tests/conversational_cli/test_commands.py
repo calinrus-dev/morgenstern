@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from rich.console import Console
 
+from herramientas import bricks
 from herramientas.conversational_cli import theme as theme_mod
 from herramientas.conversational_cli.commands import (
     CommandContext,
@@ -79,6 +80,7 @@ async def test_execute_command_unknown(command_context: CommandContext) -> None:
 
 @pytest.mark.asyncio
 async def test_cmd_project_sets_active(command_context: CommandContext) -> None:
+    bricks.init_proyecto("demo")
     await execute_command(command_context, "/project", "demo")
     assert command_context.session.project == "demo"
     assert "demo" in command_context.console.export_text()

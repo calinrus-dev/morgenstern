@@ -23,7 +23,7 @@ def capitulo_session(session):
         proyecto="demo",
         arco="001_arco",
         capitulo="001_cap",
-        ruta=Path("/tmp"),
+        ruta=Path.cwd(),
     )
     return session
 

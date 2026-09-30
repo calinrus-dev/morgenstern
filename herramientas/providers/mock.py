@@ -11,6 +11,7 @@ class MockLLMClient(LLMClient):
     """Cliente simulado para tests y dry-runs sin gastar tokens."""
 
     proveedor = "mock"
+    model = "mock"
 
     def __init__(
         self,

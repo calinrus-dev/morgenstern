@@ -329,5 +329,6 @@ class TestChangeLlm:
             ),
         ):
             session = MorgenSession()
-            session.change_llm("x", "y")
-        assert session.llm_client is None
+            with pytest.raises(RuntimeError, match="boom"):
+                session.change_llm("x", "y")
+        assert session.llm_client is fake_client

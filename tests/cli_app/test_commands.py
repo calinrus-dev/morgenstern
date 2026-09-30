@@ -26,7 +26,7 @@ class MockSession:
     def __init__(self) -> None:
         self.active_project: str | None = "demo"
         self.active_node: Any = SimpleNamespace(
-            tipo="obra", proyecto="demo", arco=None, capitulo=None, ruta=Path("/tmp/demo")
+            tipo="obra", proyecto="demo", arco=None, capitulo=None, ruta=Path.cwd() / "demo"
         )
         self.chat_history: list[dict[str, Any]] = []
         self.chat_session = "default"
@@ -171,7 +171,7 @@ async def test_cmd_info_sin_nodo(session: MockSession, view: MockView) -> None:
 @pytest.mark.asyncio
 async def test_cmd_inyectar_requiere_feedback(session: MockSession, view: MockView) -> None:
     session.active_node = SimpleNamespace(
-        tipo="capitulo", proyecto="demo", arco="001_arco", capitulo="001_cap", ruta=Path("/tmp")
+        tipo="capitulo", proyecto="demo", arco="001_arco", capitulo="001_cap", ruta=Path.cwd()
     )
     await cmd_inyectar(session, [], view)
     assert any("Uso" in n for n, _ in view.notifications)

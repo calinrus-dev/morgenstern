@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from herramientas.paths import (
-    ROOT_DIR,
     ruta_cache_audio,
     ruta_estado_vuelo,
     ruta_manifest_memoria,
@@ -21,33 +21,34 @@ from herramientas.paths import (
 @pytest.mark.parametrize(
     ("helper", "args", "esperado"),
     [
-        (ruta_memoria, ("test_ip",), ROOT_DIR / "proyectos" / "test_ip" / ".agentes" / "memoria"),
+        (ruta_memoria, ("test_ip",), "proyectos/test_ip/.agentes/memoria"),
         (
             ruta_tareas,
             ("test_ip",),
-            ROOT_DIR / "proyectos" / "test_ip" / ".agentes" / "memoria" / "tareas.jsonl",
+            "proyectos/test_ip/.agentes/memoria/tareas.jsonl",
         ),
         (
             ruta_estado_vuelo,
             ("test_ip",),
-            ROOT_DIR / "proyectos" / "test_ip" / ".agentes" / "memoria" / "estado_vuelo.json",
+            "proyectos/test_ip/.agentes/memoria/estado_vuelo.json",
         ),
         (
             ruta_snapshot_aplicacion,
             ("test_ip", "t_123"),
-            ROOT_DIR / "proyectos" / "test_ip" / ".agentes" / "memoria" / "snapshots" / "t_123",
+            "proyectos/test_ip/.agentes/memoria/snapshots/t_123",
         ),
         (
             ruta_manifest_memoria,
             ("test_ip",),
-            ROOT_DIR / "proyectos" / "test_ip" / ".agentes" / "memoria" / "manifest.json",
+            "proyectos/test_ip/.agentes/memoria/manifest.json",
         ),
-        (ruta_cache_audio, (), ROOT_DIR / "cache" / "audio"),
+        (ruta_cache_audio, (), "cache/audio"),
     ],
 )
 def test_helpers_ruta_resuelven_correctamente(
     helper: Callable[..., Any],
     args: tuple[Any, ...],
-    esperado: object,
+    esperado: str,
+    tmp_path: Path,
 ) -> None:
-    assert helper(*args) == esperado
+    assert helper(*args) == tmp_path / esperado

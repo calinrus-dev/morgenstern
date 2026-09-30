@@ -8,6 +8,8 @@ from pathlib import Path
 
 COMMANDS = [
     "/help",
+    "/settings",
+    "/explorer",
     "/exit",
     "/clear",
     # Navegación (singular y plural)
@@ -79,7 +81,7 @@ COMMAND_ALIASES: dict[str, str] = {
 
 # Tamaño máximo de contenido leído por adjunto ``@fichero``.
 ATTACHMENT_MAX_BYTES = 50 * 1024
-ATTACHMENT_RE = re.compile(r'@(?:"([^"]+)"|\'([^\']+)\'|(\S+))')
+ATTACHMENT_RE = re.compile(r'(?<!\S)@(?:"([^"]+)"|\'([^\']+)\'|(\S+))')
 
 
 def split_command_args(args: str) -> list[str]:
@@ -113,14 +115,17 @@ def read_attachment(nombre: str, base_dir: Path | None = None) -> str:
     if not ruta.is_file():
         return f"{header}\n[No se pudo leer el adjunto: el archivo no existe]"
     try:
-        raw = ruta.read_bytes()
+        with ruta.open("rb") as stream:
+            raw = stream.read(ATTACHMENT_MAX_BYTES + 1)
     except OSError as exc:
         return f"{header}\n[No se pudo leer el adjunto: {exc}]"
     truncated = len(raw) > ATTACHMENT_MAX_BYTES
     if truncated:
         raw = raw[:ATTACHMENT_MAX_BYTES]
     try:
-        texto = raw.decode("utf-8")
+        import codecs
+
+        texto = codecs.getincrementaldecoder("utf-8")().decode(raw, final=not truncated)
     except UnicodeDecodeError:
         return f"{header}\n[Adjunto binario o con codificación no legible; contenido omitido]"
     if truncated:
@@ -135,6 +140,10 @@ def parse_input(text: str) -> tuple[bool, str, str, list[str]]:
         (es_comando, comando, argumentos, adjuntos)
     """
     stripped = text.strip()
+    # En formularios de creación, @ forma parte del título u objetivo, no de un adjunto.
+    parts = stripped.split(maxsplit=1)
+    if parts and parts[0].lower() == "/create":
+        return True, "/create", parts[1] if len(parts) > 1 else "", []
     matches = list(ATTACHMENT_RE.finditer(stripped))
     attachments = [
         next(group for group in match.groups() if group is not None)

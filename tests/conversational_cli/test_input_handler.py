@@ -67,3 +67,14 @@ def test_split_command_args_respeta_comillas_y_backslashes(
 def test_split_command_args_rechaza_comillas_sin_cerrar() -> None:
     with pytest.raises(ValueError, match="Argumentos inválidos"):
         split_command_args('project "Mi obra')
+
+
+def test_email_is_not_an_attachment() -> None:
+    assert parse_input("Contacta con autor@example.com") == (
+        False, "", "Contacta con autor@example.com", []
+    )
+
+
+def test_create_preserves_at_signs_in_titles() -> None:
+    args = 'project example --nombre "Cartas @medianoche"'
+    assert parse_input("/CREATE " + args) == (True, "/create", args, [])

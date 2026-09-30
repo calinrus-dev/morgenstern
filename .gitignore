@@ -7,6 +7,8 @@ env/
 
 # Variables de entorno y secretos
 .env
+.env.lock
+.settings-*
 .env.local
 .env.*.local
 *.key

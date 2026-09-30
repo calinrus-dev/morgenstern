@@ -38,6 +38,8 @@ class CommandContext:
     open_node_picker: Callable[[], None] | None = None
     open_model_picker: Callable[[], None] | None = None
     open_chat_picker: Callable[[], None] | None = None
+    open_settings: Callable[[], None] | None = None
+    toggle_explorer: Callable[[], None] | None = None
 
     def spinner_factory(self, _text: str) -> NoOpSpinner:
         return NoOpSpinner()

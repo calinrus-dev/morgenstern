@@ -174,6 +174,13 @@ class StreamingMessage(Vertical):
         self._finalized = True
         self._render_now()
 
+    def interrupt(self) -> str:
+        """Cierra el streaming y conserva lo recibido, identificado como respuesta parcial."""
+        partial = fusionar_pensamiento(self._content, self._thinking)
+        notice = "[Respuesta parcial: generación interrumpida]"
+        self.finalize(self._content + ("\n\n" if self._content else "") + notice, self._thinking)
+        return f"{partial}\n\n{notice}" if partial else ""
+
     def _flush_render(self) -> None:
         self._timer = None
         self._render_now()

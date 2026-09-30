@@ -19,7 +19,7 @@ class MockSession:
             proyecto="demo",
             arco=None,
             capitulo=None,
-            ruta=Path("/tmp/demo"),
+            ruta=(tmp_path or Path.cwd()) / "proyectos" / "demo",
         )
         self.chat_history: list[dict[str, Any]] = []
         self.chat_session = "default"
