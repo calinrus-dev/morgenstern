@@ -1,3 +1,3 @@
-# Instalación de MORGENSTERN con todos los extras de producción.
-# Para desarrollo usa: pip install -e ".[dev,audio,embeddings]"
--e .[audio,embeddings]
+# Instalación básica multiplataforma. Los extras pesados son opt-in.
+# Producción con audio y embeddings: pip install -e ".[audio,embeddings]"
+-e .

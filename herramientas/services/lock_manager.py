@@ -91,7 +91,7 @@ class ProjectLock:
             return ProjectLock._pid_vivo_windows(pid)
         try:
             os.kill(pid, 0)
-        except OSError:
+        except (OSError, OverflowError):
             return False
         return True
 
@@ -104,10 +104,14 @@ class ProjectLock:
             logger.warning("ctypes no disponible; no se puede verificar el PID %d.", pid)
             return False
         try:
-            kernel32 = ctypes.windll.kernel32
-            handle = kernel32.OpenProcess(
-                _PROCESS_QUERY_LIMITED_INFORMATION, False, pid
-            )
+            loader_name = "WinDLL"
+            kernel32 = getattr(ctypes, loader_name)("kernel32", use_last_error=True)
+            # HANDLE es un puntero; el restype int por defecto lo trunca en Windows de 64 bits.
+            kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.restype = ctypes.c_int
+            handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
             if not handle:
                 return False
             kernel32.CloseHandle(handle)
@@ -175,9 +179,7 @@ class ProjectLock:
             except filelock.Timeout as exc:
                 if intentos_reintento > 0 and self._limpiar_si_huerfano():
                     intentos_reintento -= 1
-                    self._lock = filelock.FileLock(
-                        str(self.lock_path), timeout=self.timeout
-                    )
+                    self._lock = filelock.FileLock(str(self.lock_path), timeout=self.timeout)
                     continue
                 raise ProjectLockError(
                     f"No se pudo adquirir lock para '{self.proyecto}' en {self.timeout}s"
@@ -201,18 +203,14 @@ class ProjectLock:
                     with suppress(RuntimeError, OSError):
                         await asyncio.to_thread(self._lock.release)
                     with suppress(OSError):
-                        await asyncio.to_thread(
-                            self._meta_path.unlink, missing_ok=True
-                        )
+                        await asyncio.to_thread(self._meta_path.unlink, missing_ok=True)
                 return
             except filelock.Timeout as exc:
                 if intentos_reintento > 0:
                     es_huerfano = await asyncio.to_thread(self._limpiar_si_huerfano)
                     if es_huerfano:
                         intentos_reintento -= 1
-                        self._lock = filelock.FileLock(
-                            str(self.lock_path), timeout=self.timeout
-                        )
+                        self._lock = filelock.FileLock(str(self.lock_path), timeout=self.timeout)
                         continue
                 raise ProjectLockError(
                     f"No se pudo adquirir lock para '{self.proyecto}' en {self.timeout}s"
@@ -255,9 +253,7 @@ def lock_nivel(
     """
     if not slugs:
         raise ValueError("Se requiere al menos un slug para lock_nivel")
-    lock_path = (
-        paths_mod.ruta_proyecto(proyecto) / ".agentes" / "locks" / f"{'_'.join(slugs)}.lock"
-    )
+    lock_path = paths_mod.ruta_proyecto(proyecto) / ".agentes" / "locks" / f"{'_'.join(slugs)}.lock"
     return ProjectLock(proyecto, timeout=timeout, lock_path=lock_path)
 
 

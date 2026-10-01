@@ -105,6 +105,7 @@ def _sha256_file(path: Path) -> str:
             hasher.update(chunk)
     return hasher.hexdigest()
 
+
 # Límite de caracteres por fragmento para Kokoro. Por debajo del umbral real de fonemas.
 KOKORO_MAX_CHARS = 400
 
@@ -133,6 +134,7 @@ class KokoroTTS(MotorTTS):
 
         try:
             import onnxruntime as ort
+
             sess_opts = ort.SessionOptions()
             sess_opts.intra_op_num_threads = ONNX_INTRA_OP_THREADS
             sess_opts.inter_op_num_threads = ONNX_INTER_OP_THREADS
@@ -313,7 +315,9 @@ class CoquiTTS(MotorTTS):
         try:
             from TTS.api import TTS
         except ImportError as exc:
-            raise ImportError("Coqui TTS no esta instalado. Ejecuta: pip install TTS") from exc
+            raise ImportError(
+                "Coqui TTS no esta instalado. Ejecuta: pip install coqui-tts"
+            ) from exc
         self.tts = TTS(model_name)
 
     def sintetizar(self, texto: str, ruta_salida: Path, voz: str | None = None) -> Path:
@@ -567,9 +571,7 @@ class PipelineAudio:
         for intento in range(TTS_MAX_RETRIES):
             for motor in motores:
                 try:
-                    self._renderizar_con_motor(
-                        motor, ruta_salida, texto_plano, segmentos, multivoz
-                    )
+                    self._renderizar_con_motor(motor, ruta_salida, texto_plano, segmentos, multivoz)
                     return
                 except Exception as exc:
                     ultimo_error = exc
@@ -584,7 +586,7 @@ class PipelineAudio:
             if intento < TTS_MAX_RETRIES - 1:
                 import time
 
-                time.sleep(TTS_RETRY_BACKOFF * (2 ** intento))
+                time.sleep(TTS_RETRY_BACKOFF * (2**intento))
 
         raise RuntimeError(
             f"No se pudo sintetizar el capítulo {idx} tras {TTS_MAX_RETRIES} intento(s)"

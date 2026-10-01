@@ -1,5 +1,35 @@
 # MORGENSTERN
 
+## Escritorio React + Tauri 2 y núcleo Rust
+
+El estudio de escritura está en [`escritorio/`](escritorio/README.md): interfaz
+oscura, obras, editor Markdown, chat contextual, personajes, universo y factoría
+con aprobación y revisión de propuestas. Python conserva la orquestación de agentes.
+Rust ejecuta hashes por lotes, mastering y renderizado mediante FFmpeg.
+
+Con el motor instalado, Node >=22.12 y Rust estable:
+
+```bash
+cd escritorio
+npm ci
+npm run desktop:dev
+```
+
+`npm run desktop:build` produce el paquete nativo en el sistema de destino. La
+aplicación predeterminada conecta con el entorno Python de la factoría; utiliza
+el WebView del sistema y no incluye Electron ni Node en ejecución. La variante
+portable con Python incluido es opcional y ocupa más espacio. Linux y Windows
+se comprueban en CI. Consulta los requisitos y la conexión del motor en el README
+del escritorio.
+
+La instalación base ya no descarga extras de TTS ni embeddings. Actívalos cuando
+los necesites con `pip install -e ".[audio,embeddings]"`; Coqui se instala por separado
+con el extra `audio_coqui`. En Linux, `MORGENSTERN_BUILD_NATIVE=1 ./setup.sh` compila
+el núcleo para el CLI. En Windows, `powershell -NoProfile -File setup.ps1 -BuildNative`
+hace lo mismo; `-Desktop` prepara las dependencias de la interfaz. Docker instala
+el motor base; añade `--build-arg MORGENSTERN_EXTRAS=audio,embeddings` si necesitas
+esos modelos dentro de la imagen.
+
 ## Factoría Transmedia de Propiedad Intelectual
 
 Este repositorio no es un bloc de notas creativo. Es un sistema industrial de manufactura literaria: una línea de ensamblaje automatizada que convierte materia prima narrativa —borradores caóticos, notas de cliente, mapas de mundo— en productos terminados: libros EPUB comercialmente válidos, audiolibros con voz clonada y activos de vídeo promocional.
@@ -271,26 +301,31 @@ MORGENSTERN v13.3 no asume que toda obra sea una novela con `arcos/capitulos`. C
 
 ### Opción A: instalación automática (recomendada)
 
-Ejecuta el script de un solo clic para tu sistema operativo. Creará el entorno virtual, instalará las dependencias, descargará FFmpeg si falta, configurará el hook de pre-commit, generará `.env` desde la plantilla, ejecutará el diagnóstico y **registrará los comandos `morgen` y `morgenstern` de forma global** para usarlos desde cualquier carpeta.
+El instalador crea el entorno virtual, instala el motor y los extras de desarrollo,
+prepara `.env`, configura los hooks y ejecuta el diagnóstico. Los modelos TTS y
+embeddings se instalan solo al seleccionar sus extras.
 
 ```powershell
 # Windows
 .\setup.bat
-
-# Linux / macOS
-./setup.sh
+# Opciones: -Desktop -BuildNative -SkipConfig -Extras "dev,audio"
 ```
 
-> **Nota**: `setup.sh` en macOS solo avisa para instalar FFmpeg vía `brew`; en Linux descarga una build estática automáticamente.
->
-> **Sin reiniciar PowerShell**: `setup.bat` actualiza el PATH de la sesión actual, así que `morgen` y `morgenstern` funcionan en la misma ventana inmediatamente después de terminar.
->
-> **Desde cualquier carpeta**: los wrappers cambian automáticamente al directorio del proyecto antes de ejecutar, por lo que `.env` y los paths relativos siempre son correctos.
->
-> **Para saltar el "Pulsa Enter" final** (útil en scripts o CI):
-> ```powershell
-> .\setup.bat -NoWait
-> ```
+```bash
+# Linux / macOS
+./setup.sh
+# Opcional: MORGENSTERN_BUILD_NATIVE=1 MORGENSTERN_INSTALL_EXTRAS=dev,audio ./setup.sh
+```
+
+En Linux se aprovisiona FFmpeg si falta; macOS indica cómo instalarlo con Brew.
+En Windows, el instalador avisa si falta FFmpeg y muestra el comando de Winget.
+Los entry points quedan disponibles en `.venv/bin/` (Linux) o `.venv/Scripts/`
+(Windows). El instalador Linux ofrece crear wrappers en `~/.local/bin`.
+Para automatizar Windows sin abrir el configurador interactivo:
+
+```powershell
+powershell -NoProfile -File setup.ps1 -SkipConfig
+```
 
 ### Opción B: instalación manual
 

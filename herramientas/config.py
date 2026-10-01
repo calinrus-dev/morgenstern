@@ -15,7 +15,10 @@ from dotenv import load_dotenv
 
 # Carga única y no destructiva del entorno. Los módulos importables no deben
 # volver a llamar a load_dotenv.
-load_dotenv(override=False)
+if os.getenv("MORGENSTERN_ROOT"):
+    load_dotenv(Path(os.environ["MORGENSTERN_ROOT"]) / ".env", override=False)
+else:
+    load_dotenv(override=False)
 
 
 LOG_FORMAT = os.getenv("MORGENSTERN_LOG_FORMAT", "text").lower()

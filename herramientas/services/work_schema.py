@@ -283,7 +283,7 @@ WORK_SCHEMAS: dict[str, WorkSchema] = {
     ),
 }
 
-DEFAULT_SCHEMA = WORK_SCHEMAS["novela"]
+DEFAULT_SCHEMA: WorkSchema = WORK_SCHEMAS["novela"]
 
 # Caché de esquemas por proyecto: (root, proyecto) -> (mtime_config, esquema).
 _cache_esquemas: dict[tuple[str, str], tuple[float, WorkSchema]] = {}

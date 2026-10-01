@@ -45,7 +45,14 @@ fi
 # --- 3. Instalar dependencias ----------------------------------------------
 echo "[INFO] Actualizando pip e instalando dependencias..."
 .venv/bin/python -m pip install --upgrade pip || echo "[WARN] No se pudo actualizar pip; continuando."
-.venv/bin/python -m pip install -e '.[dev,audio,embeddings]'
+.venv/bin/python -m pip install -e ".[${MORGENSTERN_INSTALL_EXTRAS:-dev}]"
+
+# El núcleo nativo es opcional en el CLI; no se compila al arrancar el motor.
+if [[ "${MORGENSTERN_BUILD_NATIVE:-0}" == "1" ]]; then
+    cargo build --release --locked --manifest-path herramientas/native/Cargo.toml
+    mkdir -p bin
+    install -m 755 herramientas/native/target/release/morgenstern-native bin/morgenstern-native
+fi
 
 # --- 4. Aprovisionar FFmpeg ------------------------------------------------
 if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
@@ -104,8 +111,8 @@ fi
 # --- 8. Diagnostico --------------------------------------------------------
 echo ""
 echo "[INFO] Ejecutando diagnostico del sistema..."
-.venv/bin/morgen doctor
-DOCTOR_CODE=$?
+DOCTOR_CODE=0
+.venv/bin/morgen doctor || DOCTOR_CODE=$?
 
 # --- 9. Ofrecer instalacion global -----------------------------------------
 if [ "$DOCTOR_CODE" -eq 0 ]; then

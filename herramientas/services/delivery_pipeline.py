@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 from herramientas import config
@@ -21,6 +22,7 @@ from herramientas.services.canon_guard import preauditar_nivel
 from herramientas.services.manifest_manager import ManifestManager
 from herramientas.services.models import DistributionManifest
 from herramientas.services.telemetry import get_collector
+from herramientas.utils.hash_utils import hash_archivos
 from herramientas.video_pipeline import PipelineVideo
 
 logger = logging.getLogger("morgenstern.services.delivery_pipeline")
@@ -76,17 +78,13 @@ class DeliveryPipeline:
             "validacion": None,
         }
 
-    async def exportar(
-        self, formatos: set[str] | None = None
-    ) -> dict[str, Any]:
+    async def exportar(self, formatos: set[str] | None = None) -> dict[str, Any]:
         """Ejecuta la exportación y devuelve el estado de cada paso."""
         inicio = time.perf_counter()
         formatos = set(formatos or {"epub", "audio", "video"})
 
         if self.slugs and (formatos - {"epub"}):
-            raise DeliveryPipelineError(
-                "--slugs solo es compatible con formato 'epub'."
-            )
+            raise DeliveryPipelineError("--slugs solo es compatible con formato 'epub'.")
 
         if self.force:
             self.manifest_manager.ruta.unlink(missing_ok=True)
@@ -126,9 +124,7 @@ class DeliveryPipeline:
         from herramientas.services.multi_agent_audit import MultiAgentAuditor
 
         usar_canon = os.getenv("MORGENSTERN_USE_CANON_GUARD", "").lower() == "true"
-        usar_audit = (
-            os.getenv("MORGENSTERN_USE_MULTI_AGENT_AUDIT", "").lower() == "true"
-        )
+        usar_audit = os.getenv("MORGENSTERN_USE_MULTI_AGENT_AUDIT", "").lower() == "true"
 
         if not usar_canon and not usar_audit:
             return
@@ -222,7 +218,7 @@ class DeliveryPipeline:
         self, compilador: CompiladorEPUB
     ) -> tuple[dict[str, str], dict[str, list[str]]]:
         """Calcula hashes por capítulo y grafo de dependencias estructurales."""
-        hash_por_capitulo: dict[str, str] = {}
+        sources: dict[str, Path] = {}
         slugs_por_nivel: list[tuple[str, ...]] = []
         root_dir = config.ROOT_DIR
         for ruta_nivel, slugs in paths_mod.iter_niveles_hoja_con_slugs(
@@ -235,9 +231,10 @@ class DeliveryPipeline:
             ultima = ultima_version_texto(ruta_nivel)
             ruta_texto = ultima if ultima is not None else ruta_nivel / "texto.md"
             if ruta_texto.exists():
-                hash_por_capitulo[nivel_id] = self.manifest_manager.hash_archivo(ruta_texto) or ""
+                sources[nivel_id] = ruta_texto
         grafo = self.manifest_manager.construir_grafo(slugs_por_nivel)
-        return hash_por_capitulo, grafo
+        hashes = hash_archivos(list(sources.values()))
+        return {key: hashes[path] for key, path in sources.items()}, grafo
 
     async def _compilar_epub(self) -> None:
         sufijo = f"_{'_'.join(self.slugs)}" if self.slugs else ""
@@ -332,9 +329,7 @@ class DeliveryPipeline:
                 manifest_manager=self.manifest_manager,
             )
             skipped = (
-                hash_audio_previo == hash_audio
-                and bool(rutas)
-                and all(r.exists() for r in rutas)
+                hash_audio_previo == hash_audio and bool(rutas) and all(r.exists() for r in rutas)
             )
 
             def _registrar_audio(manifest: DistributionManifest) -> None:
@@ -370,10 +365,7 @@ class DeliveryPipeline:
                 ruta_salida / f"{self.proyecto}_trailer.mp4",
                 manifest_manager=self.manifest_manager,
             )
-            skipped = (
-                hash_video_previo == hash_video
-                and ruta_generada.exists()
-            )
+            skipped = hash_video_previo == hash_video and ruta_generada.exists()
 
             def _registrar_video(manifest: DistributionManifest) -> None:
                 self.manifest_manager.actualizar(manifest, hash_video=hash_video)

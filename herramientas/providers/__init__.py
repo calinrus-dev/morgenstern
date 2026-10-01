@@ -10,8 +10,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from dotenv import load_dotenv
-
+from herramientas import config as app_config
 from herramientas.providers.anthropic import AnthropicClient
 from herramientas.providers.base import (
     LLMClient,
@@ -35,8 +34,6 @@ from herramientas.providers.openai import OpenAIClient
 from herramientas.providers.openai_compat import _OpenAICompatibleClient
 from herramientas.providers.openrouter import OpenRouterClient
 from herramientas.providers.vllm import VllmClient
-
-load_dotenv()
 
 logger = logging.getLogger("morgenstern.providers")
 
@@ -135,9 +132,13 @@ def cargar_system_prompt(
     if proyecto and root_dir:
         for archivo in archivos:
             rutas.append(root_dir / "proyectos" / proyecto / ".agentes" / "prompts" / archivo)
-    if root_dir:
-        for archivo in archivos:
-            rutas.append(root_dir / "herramientas" / "prompts" / archivo)
+    global_root = root_dir or app_config.ROOT_DIR
+    for archivo in archivos:
+        rutas.append(global_root / "herramientas" / "prompts" / archivo)
+    # El workspace puede vivir fuera del código instalado (Tauri/CLI/wheel).
+    packaged = Path(__file__).resolve().parents[1] / "prompts"
+    for archivo in archivos:
+        rutas.append(packaged / archivo)
 
     for ruta in rutas:
         if ruta.exists():

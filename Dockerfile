@@ -1,4 +1,10 @@
-FROM python:3.11-slim
+FROM rust:slim-bookworm AS native-builder
+WORKDIR /build
+COPY herramientas/native/Cargo.toml herramientas/native/Cargo.lock ./
+COPY herramientas/native/src ./src
+RUN cargo build --release --locked
+
+FROM python:3.11-slim-bookworm
 
 # Evitar prompts interactivos de apt y mejorar comportamiento de Python.
 ENV DEBIAN_FRONTEND=noninteractive
@@ -23,8 +29,13 @@ WORKDIR /home/morgen/app
 COPY pyproject.toml README.md ./
 COPY herramientas/ ./herramientas/
 
-# Instalar el paquete con soporte de audio para producción.
-RUN pip install --no-cache-dir ".[audio]"
+# Los modelos TTS/embeddings son opt-in, también en contenedores.
+ARG MORGENSTERN_EXTRAS=""
+RUN if [ -n "$MORGENSTERN_EXTRAS" ]; then \
+        pip install --no-cache-dir ".[${MORGENSTERN_EXTRAS}]"; \
+    else pip install --no-cache-dir .; fi
+
+COPY --from=native-builder /build/target/release/morgenstern-native ./bin/morgenstern-native
 
 # Asegurar que los directorios de runtime existan y pertenezcan al usuario.
 RUN mkdir -p logs cache modelos/tts proyectos \

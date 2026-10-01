@@ -159,7 +159,10 @@ def _fake_ctypes_windows(monkeypatch) -> MagicMock:
     """Inyecta un ctypes falso y simula la plataforma Windows."""
     kernel32 = MagicMock()
     fake_ctypes = types.ModuleType("ctypes")
-    fake_ctypes.windll = MagicMock(kernel32=kernel32)
+    fake_ctypes.WinDLL = MagicMock(return_value=kernel32)
+    fake_ctypes.c_uint32 = object()
+    fake_ctypes.c_int = object()
+    fake_ctypes.c_void_p = object()
     monkeypatch.setitem(sys.modules, "ctypes", fake_ctypes)
     monkeypatch.setattr(sys, "platform", "win32")
     return kernel32

@@ -8,18 +8,20 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import tempfile
 from pathlib import Path
 
 import soundfile as sf
+
+from herramientas import config
+from herramientas.utils.native_runtime import execute_native, media_limits, native_binary
 
 logger = logging.getLogger("morgenstern.audio_mastering")
 
 
 def _ffmpeg_path() -> str:
     """Devuelve la ruta al binario de FFmpeg disponible en el entorno."""
-    from shutil import which
-
-    return which("ffmpeg") or str(Path(__file__).parent.parent / "bin" / "ffmpeg.exe")
+    return str(config._resolver_ruta_binario("ffmpeg"))
 
 
 def masterizar_wav(
@@ -49,6 +51,26 @@ def masterizar_wav(
     ruta_entrada = Path(ruta_entrada)
     ruta_salida = Path(ruta_salida)
 
+    if native_binary():
+        limits = media_limits()
+        execute_native(
+            {
+                "operation": "master_audio",
+                "ffmpeg": _ffmpeg_path(),
+                "ffprobe": str(config._resolver_ruta_binario("ffprobe")),
+                "input": str(ruta_entrada.resolve()),
+                "output": str(ruta_salida.resolve()),
+                "lufs": lufs,
+                "true_peak": true_peak,
+                "lra": lra,
+                "fade_in": fade_in,
+                "fade_out": fade_out,
+                **limits,
+            },
+            timeout=limits["timeout_seconds"] + 60,
+        )
+        return ruta_salida
+
     info = sf.info(str(ruta_entrada))
     duracion = info.duration
     fade_out_start = max(0.0, duracion - fade_out)
@@ -60,29 +82,45 @@ def masterizar_wav(
     ]
     filtro = ",".join(filtros)
 
+    ruta_salida.parent.mkdir(parents=True, exist_ok=True)
+    # FFmpeg no admite entrada y salida iguales. Se publica solo una salida válida.
+    with tempfile.NamedTemporaryFile(suffix=".wav", dir=ruta_salida.parent, delete=False) as tmp:
+        temporal = Path(tmp.name)
+
+    limits = media_limits()
     cmd = [
         _ffmpeg_path(),
         "-y",
+        "-nostdin",
         "-i",
         str(ruta_entrada),
         "-af",
         filtro,
+        "-threads",
+        str(limits["threads"]),
+        "-filter_threads",
+        str(limits["threads"]),
         "-acodec",
         "pcm_s16le",
-        str(ruta_salida),
+        str(temporal),
     ]
 
     logger.debug("Masterizando %s -> %s", ruta_entrada, ruta_salida)
-    resultado = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if resultado.returncode != 0:
-        raise RuntimeError(
-            f"FFmpeg falló al masterizar {ruta_entrada}: {resultado.stderr}"
+    try:
+        resultado = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=limits["timeout_seconds"],
         )
+        if resultado.returncode != 0:
+            raise RuntimeError(f"FFmpeg falló al masterizar {ruta_entrada}: {resultado.stderr}")
+        if not temporal.stat().st_size:
+            raise RuntimeError("FFmpeg produjo un WAV vacío")
+        temporal.replace(ruta_salida)
+    finally:
+        temporal.unlink(missing_ok=True)
 
     logger.info("Audio masterizado: %s", ruta_salida)
     return ruta_salida

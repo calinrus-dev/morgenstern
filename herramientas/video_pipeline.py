@@ -20,6 +20,7 @@ from herramientas import config
 from herramientas.media_validator import MediaValidator
 from herramientas.subtitles import texto_a_srt
 from herramientas.utils.hash_utils import SourceHasher
+from herramientas.utils.native_runtime import execute_native, media_limits, native_binary
 
 logger = logging.getLogger("morgenstern.video")
 
@@ -198,7 +199,7 @@ class PipelineVideo:
                     raise RuntimeError(
                         f"No se pudo renderizar el vídeo tras {VIDEO_MAX_RETRIES} intento(s): {exc}"
                     ) from exc
-                time.sleep(VIDEO_RETRY_BACKOFF * (2 ** intento))
+                time.sleep(VIDEO_RETRY_BACKOFF * (2**intento))
 
         if mm is not None:
             # Registra el hash bajo lock recargando el manifiesto en disco:
@@ -219,6 +220,25 @@ class PipelineVideo:
         duracion: float,
     ) -> None:
         """Ejecuta FFmpeg una vez para generar el vídeo."""
+        if native_binary():
+            limits = media_limits()
+            execute_native(
+                {
+                    "operation": "render_video",
+                    "ffmpeg": FFMPEG_PATH,
+                    "audio": str(audio.resolve()),
+                    "visual": str(loop.resolve()),
+                    "output": str(output.resolve()),
+                    "duration": duracion,
+                    "width": VIDEO_WIDTH,
+                    "height": VIDEO_HEIGHT,
+                    "fps": VIDEO_FPS,
+                    "bitrate": VIDEO_BITRATE,
+                    **limits,
+                },
+                timeout=limits["timeout_seconds"] + 60,
+            )
+            return
         filtro = (
             f"[0:v]scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=decrease,"
             f"pad={VIDEO_WIDTH}:{VIDEO_HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={VIDEO_FPS}[v];"

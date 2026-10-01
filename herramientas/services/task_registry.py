@@ -171,6 +171,29 @@ class TaskRegistry:
     def listar(self) -> list[Task]:
         return list(self.tareas.values())
 
+    def snapshot(self) -> list[Task]:
+        """Lee la cola sin marcar como interrumpidas las tareas de otros procesos."""
+        if self._proyecto:
+            with lock_tareas(self._proyecto).acquire():
+                self._cargar_desprotegido(marcar_interrumpidas=False)
+        else:
+            self._cargar_desprotegido(marcar_interrumpidas=False)
+        return self.listar()
+
+    def anotar(self, task_id: str, **metadata: object) -> Task:
+        """Añade diagnóstico o vínculos de artefactos sin pisar cambios concurrentes."""
+        if self._proyecto:
+            with lock_tareas(self._proyecto).acquire():
+                return self._anotar_desprotegido(task_id, metadata)
+        return self._anotar_desprotegido(task_id, metadata)
+
+    def _anotar_desprotegido(self, task_id: str, metadata: dict[str, object]) -> Task:
+        self._cargar_desprotegido(marcar_interrumpidas=False)
+        tarea = self.tareas[task_id]
+        tarea.metadata.update(metadata)
+        self._guardar_desprotegido()
+        return tarea
+
     def limpiar(self) -> None:
         if self._proyecto:
             with lock_tareas(self._proyecto).acquire():

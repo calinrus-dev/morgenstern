@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,7 +25,7 @@ class TestResolverRutaBinario:
         monkeypatch.delenv("FFMPEG_PATH", raising=False)
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
-        ruta = bin_dir / "ffmpeg.exe"
+        ruta = bin_dir / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
         ruta.write_text("")
         monkeypatch.setattr(config_mod, "ROOT_DIR", tmp_path)
         assert config_mod._resolver_ruta_binario("ffmpeg") == ruta

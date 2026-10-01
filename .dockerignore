@@ -52,3 +52,10 @@ htmlcov/
 *~
 .DS_Store
 Thumbs.db
+
+# Herramientas de desarrollo y compilaciones locales.
+**/target/
+**/node_modules/
+escritorio/.qa/
+escritorio/engine-build/
+escritorio/engine/

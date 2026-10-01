@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,34 @@ def hash_archivo(ruta: Path) -> str:
         for bloque in iter(lambda: f.read(8192), b""):
             sha256.update(bloque)
     return sha256.hexdigest()
+
+
+def hash_archivos(rutas: list[Path]) -> dict[Path, str]:
+    """Calcula hashes independientes por lote; Rust usa concurrencia acotada.
+
+    Los hashes conservan exactamente el contrato SHA-256 del contenido binario.
+    """
+    from herramientas.utils.native_runtime import execute_native, native_binary
+
+    if not rutas:
+        return {}
+    # En archivos pequeños, el arranque del proceso cuesta más que el propio hash.
+    if native_binary() and (
+        len(rutas) >= 4 or sum(path.stat().st_size for path in rutas) >= 1_048_576
+    ):
+        result = execute_native(
+            {
+                "operation": "hash_files",
+                "paths": [str(p.resolve()) for p in rutas],
+                "concurrency": int(os.getenv("MORGENSTERN_HASH_CONCURRENCY", "2")),
+            },
+            timeout=120,
+        )
+        files = result["files"]
+        if not isinstance(files, list) or len(files) != len(rutas):
+            raise RuntimeError("El motor nativo devolvió un lote incompleto")
+        return {path: str(item["sha256"]) for path, item in zip(rutas, files, strict=True)}
+    return {path: hash_archivo(path) for path in rutas}
 
 
 class SourceHasher:
@@ -49,9 +78,7 @@ class SourceHasher:
 
     def update_dict(self, data: dict[str, Any]) -> SourceHasher:
         """Incorpora un diccionario serializado de forma estable."""
-        self._sha.update(
-            json.dumps(data, sort_keys=True, ensure_ascii=False).encode("utf-8")
-        )
+        self._sha.update(json.dumps(data, sort_keys=True, ensure_ascii=False).encode("utf-8"))
         return self
 
     @staticmethod
