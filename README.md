@@ -299,6 +299,10 @@ MORGENSTERN v13.3 no asume que toda obra sea una novela con `arcos/capitulos`. C
 
 ## Instalación
 
+Para abrir la misma versión en Linux y Windows, consulta
+[sincronización entre equipos](SINCRONIZACION.md). La rama actual predeterminada
+es `sync/cachyos-2026-09-30`; las obras y la configuración local se trasladan aparte.
+
 ### Opción A: instalación automática (recomendada)
 
 El instalador crea el entorno virtual, instala el motor y los extras de desarrollo,

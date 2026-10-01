@@ -1,4 +1,4 @@
-param([string]$Extras = "dev", [switch]$Desktop, [switch]$SkipConfig, [switch]$BuildNative)
+﻿param([string]$Extras = "dev", [switch]$Desktop, [switch]$SkipConfig, [switch]$BuildNative)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
