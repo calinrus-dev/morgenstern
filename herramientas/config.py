@@ -80,6 +80,11 @@ LOG_FILE = Path(os.getenv("MORGENSTERN_LOG_FILE", LOG_DIR / "morgenstern.log"))
 # ─────────────────────────────────────────────────────────────
 # PROVEEDORES
 # ─────────────────────────────────────────────────────────────
+OPENAI_ENDPOINT = "https://api.openai.com/v1"
+EDITORIAL_MODEL = "gpt-6.1-terra"
+EDITORIAL_MODELS = (EDITORIAL_MODEL, "gpt-5.4-mini", "gpt-4.1-mini")
+
+
 def get_llm_provider(default: str = "mock") -> str:
     """Devuelve el proveedor de LLM configurado."""
     return os.getenv("LLM_PROVIDER", default) or default

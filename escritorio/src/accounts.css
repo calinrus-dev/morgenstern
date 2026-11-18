@@ -1,0 +1,45 @@
+.account-entry {
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  background: #151a18;
+  color: #f1eee3;
+  color-scheme: dark;
+}
+.account-picture {
+  position: relative;
+  min-height: 100%;
+  display: flex;
+  justify-content: space-between;
+  flex-direction: column;
+  padding: clamp(1.6rem, 4vw, 4.5rem);
+  background: linear-gradient(180deg, rgba(9,14,11,.6), transparent 30%, transparent 64%, rgba(9,14,11,.7)), url("./assets/bienvenida.webp") 55% center / cover, #363a2f;
+}
+.account-wordmark {display: flex; align-items: center; gap: .75rem; font: 500 clamp(1.35rem,2.3vw,1.9rem) "Literata", Georgia, serif; letter-spacing: -.065em; color: #fbf5e7;}
+.account-cover-title {font: 400 clamp(2rem,4.6vw,4.9rem)/1.04 "Literata", Georgia, serif; max-width: 9em; letter-spacing: -.065em; color: #fff6df; text-wrap: balance;}
+.account-form-panel {display: grid; align-items: center; justify-items:center; padding: clamp(1.5rem,5.5vw,6rem);}
+.account-form-card {width: min(100%, 24rem);}
+.account-form-card h1 {font: 400 clamp(2.25rem,4vw,3.8rem)/1.1 "Literata",Georgia,serif; margin:0 0 1rem; letter-spacing: -.066em;}
+.account-form-card > p {color:#bfc4b7; line-height: 1.6; margin:0 0 2rem; max-width: 31ch;}
+.account-form-card form {display:grid; gap:.55rem;}
+.account-form-card label {font-weight: 600; font-size: .85rem;}
+.account-form-card input {box-sizing:border-box; width:100%; padding:.8rem .9rem; min-height:48px; border:1px solid #61675b; border-radius:6px; background:#1c211e; color:#f3f2e8; margin-bottom:.55rem;}
+.account-form-card input:focus-visible, .account-entry button:focus-visible {outline:2px solid #e2bd7f; outline-offset:3px;}
+.account-password {position:relative;}
+.account-password input {padding-right:3.2rem;}
+.account-password button {position:absolute; top:.12rem; right:.12rem; display:grid; place-items:center; color:#c6c9bc; background:transparent;border:0;width:44px;height:44px;}
+.account-form-card small {font-size:.79rem;color:#c5cabd;margin:-.5rem 0 .5rem;line-height:1.4;}
+.account-submit {border:0; border-radius:6px; min-height:48px; padding:.75rem 1.15rem; margin-top:.7rem; background:#e6c38d; color:#1c211a; font-weight:650; display:flex; justify-content:space-between;align-items:center;}
+.account-submit:hover {background:#f1d39e;}
+.account-mode {display:block; margin:1rem auto 0; padding:.7rem 1rem; min-height:44px; font-size:.9rem; text-underline-offset:4px;text-decoration:underline; color:#d7c6a6; border:0; background:transparent;}
+.account-form-card .account-error {font-size:.9rem; color:#ffc2ad;line-height:1.5;margin:0;}
+.account-status {min-height:100svh;display:grid;gap:1rem;place-content:center;justify-items:center;}
+.account-notice {position:fixed;bottom:.8rem;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 2rem);background:#302c21;color:#f7eedc;padding:.8rem 1rem;border-radius:6px;z-index:10;}
+.account-notice button {background:transparent;border:0;color:inherit;text-decoration:underline;}
+@media(max-width:720px){
+ .account-entry {display:flex;flex-direction:column;}
+ .account-picture {min-height:clamp(10rem,25svh,16rem);padding:1.25rem 1.5rem; background-position:50% 52%;}
+ .account-wordmark {font-size:1.3rem;} .account-wordmark img {width:30px;height:30px;}
+ .account-cover-title {font-size:1.6rem;} .account-form-panel {flex:1;align-items:start;padding:2rem 1.5rem max(1.5rem,env(safe-area-inset-bottom));}
+ .account-form-card > p {margin-bottom:1.5rem;}
+}

@@ -2,17 +2,17 @@
   font-family: "DM Sans", system-ui, sans-serif;
   color-scheme: dark;
   font-synthesis: none;
-  --bg: #141820;
-  --surface: #1c222c;
-  --paper: #181e27;
-  --side: #10151c;
-  --line: #303947;
-  --text: #e9edf2;
-  --muted: #a5b0bf;
-  --accent: #dfb477;
-  --accent-soft: #332c23;
-  --green: #9abeb2;
-  --hover: #252d39;
+  --bg: #181d1b;
+  --surface: #202724;
+  --paper: #1c211f;
+  --side: #131815;
+  --line: #36403a;
+  --text: #f1eee4;
+  --muted: #adb7ae;
+  --accent: #e5bd88;
+  --accent-soft: #383025;
+  --green: #a4c5ad;
+  --hover: #2c3530;
   background: var(--bg);
   color: var(--text);
 }
@@ -2398,4 +2398,508 @@ textarea:focus-visible {
 @media (max-width: 800px) {
   .studio { position: relative; }
   .studio.tree-hidden .project-panel { display: none; }
+}
+
+/* Biblioteca y lectura comparten la misma escala tipográfica que el manuscrito. */
+.library-view {
+  padding: clamp(26px, 5vw, 76px) clamp(23px, 6vw, 98px);
+}
+.library-view > * {
+  width: min(1080px, 100%);
+  margin-inline: auto;
+}
+.page-heading {
+  align-items: flex-start;
+}
+.page-heading h1 {
+  font-size: clamp(38px, 4.4vw, 65px);
+  letter-spacing: -0.06em;
+  line-height: 1.14;
+}
+.page-heading p {
+  max-width: 42em;
+  margin: 12px 0 0;
+  font-size: 14px;
+}
+.page-heading .button {
+  margin-top: 8px;
+}
+.shelf-empty {
+  margin-top: 38px;
+  display: grid;
+  grid-template-columns: minmax(180px, 0.85fr) minmax(230px, 1.15fr);
+  align-items: center;
+  overflow: hidden;
+  padding: clamp(36px, 6vw, 86px) clamp(26px, 5vw, 70px);
+  gap: clamp(26px, 6vw, 90px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.shelf-empty-copy {
+  max-width: 375px;
+}
+.shelf-empty h2,
+.resume-work strong {
+  font-family: "Literata", Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.045em;
+}
+.shelf-empty h2 {
+  font-size: clamp(26px, 3.3vw, 46px);
+  line-height: 1.16;
+  margin-bottom: 16px;
+}
+.shelf-empty p {
+  color: var(--muted);
+  line-height: 1.7;
+  font-size: 14px;
+}
+.shelf-empty .button {
+  margin-top: 8px;
+}
+.folio-art {
+  width: min(100%, 210px);
+  aspect-ratio: 0.82;
+  margin: 10px auto;
+  position: relative;
+}
+.folio-art > * {
+  position: absolute;
+  inset: 0 6%;
+  border-radius: 2px 5px 5px 2px;
+}
+.folio-art i:first-child {
+  background: #84765f;
+  transform: rotate(-14deg) translateX(-6%);
+}
+.folio-art i:nth-child(2) {
+  background: #d3c3ab;
+  transform: rotate(-6deg) translateX(-2%);
+}
+.folio-art > div {
+  transform: rotate(4deg);
+  background: #334e45;
+  color: #e5cd9e;
+  border: 1px solid #547465;
+  box-shadow:
+    inset 7px 0 #294037,
+    inset 9px 0 #496658,
+    4px 8px 14px #0002;
+}
+.folio-art > div::before {
+  content: "";
+  position: absolute;
+  inset: 8% 10% 8% 13%;
+  border: 1px solid #b5a477;
+}
+.folio-art svg {
+  position: absolute;
+  top: 23%;
+  left: calc(50% - 12px);
+}
+.folio-art span {
+  position: absolute;
+  bottom: 25%;
+  left: 32%;
+  right: 27%;
+  height: 4px;
+  border-block: 1px solid #c6b082;
+}
+.resume-work {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  text-align: left;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 20px;
+  margin-top: 28px;
+}
+.resume-work:hover {
+  background: var(--hover);
+}
+.resume-mark {
+  display: grid;
+  flex: 0 0 45px;
+  height: 52px;
+  place-items: center;
+  border: 1px solid var(--line);
+  color: var(--accent);
+  border-radius: 3px;
+}
+.resume-work > span:nth-child(2) {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.resume-work strong {
+  font-size: 23px;
+  line-height: 1.3;
+}
+.resume-work small,
+.resume-work > span > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.resume-work strong,
+.resume-work > span > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resume-work > svg {
+  margin-left: auto;
+  color: var(--accent);
+}
+.filter-library {
+  display: flex;
+  align-items: center;
+  max-width: 330px;
+  gap: 10px;
+  margin: 18px 0 0;
+  color: var(--muted);
+}
+.filter-library input {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 8px 10px;
+  width: 100%;
+}
+.library-no-results {
+  margin-top: 20px;
+  color: var(--muted);
+}
+.work-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 215px), 1fr));
+}
+.work-card {
+  max-width: 340px;
+}
+.book-cover {
+  justify-content: center;
+  gap: 12px;
+  height: 185px;
+  padding: 22px 28px;
+  box-shadow:
+    inset 6px 0 #0001,
+    inset 8px 0 #fff3;
+}
+.book-cover > svg,
+.book-cover small {
+  margin: 0;
+}
+.book-cover strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.work-card-info h2 {
+  overflow-wrap: anywhere;
+}
+.workspace-switch > span:nth-child(2),
+.local-badge > span:last-child {
+  min-width: 0;
+}
+.workspace-switch small,
+.local-badge small {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.manuscript {
+  font-size: clamp(16px, 1.2vw, 20px);
+  line-height: 1.85;
+  caret-color: var(--accent);
+}
+.writing-surface {
+  max-width: 930px;
+  width: 100%;
+  margin-inline: auto;
+}
+.save-button:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--side);
+}
+:root[data-theme="light"] .save-button:not(:disabled) {
+  color: white;
+}
+.index-toggle {
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.index-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.mobile-menu-button,
+.dismiss-index {
+  display: none;
+}
+.mobile-navigation {
+  display: grid;
+  gap: 4px;
+}
+.mobile-navigation button {
+  border: 0;
+  background: transparent;
+  border-radius: 5px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px;
+}
+.mobile-navigation button:hover,
+.mobile-navigation [aria-current] {
+  background: var(--hover);
+}
+.mobile-navigation p {
+  border-top: 1px solid var(--line);
+  margin: 10px 0 0;
+  padding: 14px 8px 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+  .studio:not(.tree-hidden) .project-panel {
+    width: min(320px, 90%);
+    background: var(--surface);
+    box-shadow: 0 0 0 100vmax #0006;
+  }
+  .dismiss-index {
+    display: inline-flex;
+  }
+  .project-panel-heading {
+    gap: 6px;
+  }
+  .project-panel-heading > .section-label {
+    flex: 1;
+  }
+  .tree-row > button:first-child,
+  .tree-row .icon-button,
+  .document-list button,
+  .project-panel-heading button {
+    min-height: 42px;
+  }
+  .tree-row > button:first-child,
+  .document-list button {
+    font-size: 14px;
+  }
+}
+@media (max-width: 620px) {
+  .sidebar {
+    display: none;
+  }
+  .app {
+    min-height: 0;
+  }
+  .main-shell {
+    height: 100dvh;
+  }
+  .mobile-menu-button {
+    display: inline-flex;
+    flex-shrink: 0;
+  }
+  .topbar {
+    min-height: 56px;
+    padding: 0 max(12px, env(safe-area-inset-right)) 0
+      max(8px, env(safe-area-inset-left));
+    gap: 8px;
+  }
+  .breadcrumb {
+    flex: 1;
+    min-width: 0;
+  }
+  .breadcrumb span {
+    white-space: nowrap;
+  }
+  .topbar .icon-button,
+  .editor-tab-actions button,
+  .editor-toolbar button {
+    min-height: 42px;
+  }
+  .mobile-menu-button,
+  .editor-toolbar .icon-button {
+    min-width: 40px;
+  }
+  .library-view {
+    padding: 25px 18px 35px;
+  }
+  .page-heading {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .page-heading h1 {
+    font-size: 40px;
+  }
+  .shelf-empty {
+    padding: 25px 20px;
+    gap: 19px;
+    grid-template-columns: 1fr;
+    margin-top: 22px;
+  }
+  .shelf-empty h2 {
+    font-size: 28px;
+  }
+  .folio-art {
+    width: 124px;
+  }
+  .library-stats {
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .work-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .book-cover {
+    height: 158px;
+    padding: 15px;
+  }
+  .book-cover strong {
+    font-size: 18px;
+  }
+  .work-card-info {
+    padding: 12px;
+  }
+  .resume-work {
+    padding: 15px 12px;
+  }
+  .resume-work strong {
+    font-size: 20px;
+  }
+  .editor-tabs {
+    min-height: 48px;
+    height: auto;
+  }
+  .document-tab {
+    max-width: calc(100% - 116px);
+    font-size: 12px;
+    padding: 0 12px;
+  }
+  .editor-toolbar {
+    height: auto;
+    min-height: 48px;
+    flex-wrap: wrap;
+    padding: 2px 7px;
+  }
+  .editor-toolbar > div {
+    gap: 1px;
+  }
+  .toolbar-button {
+    padding: 6px;
+    font-size: 12px;
+  }
+  .editor-toolbar .generate-button {
+    font-size: 11px;
+  }
+  .editor-toolbar .small {
+    padding-inline: 7px;
+  }
+  .writing-surface {
+    padding: 19px 20px 10px;
+  }
+  .manuscript {
+    font-size: 17px;
+    min-height: 80px;
+  }
+  .editor-footer {
+    font-size: 10px;
+  }
+  .statusbar {
+    display: none;
+  }
+  .main-shell,
+  .studio,
+  .editor-panel {
+    min-height: 0;
+  }
+  .chat-panel {
+    height: 47%;
+    min-height: 145px;
+  }
+  .composer textarea {
+    font-size: 16px;
+  }
+  .modal {
+    max-height: 90dvh;
+    overflow: auto;
+  }
+  .modal input,
+  .modal select {
+    font-size: 16px;
+  }
+  .notification {
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 350px) {
+  .work-grid {
+    grid-template-columns: 1fr;
+  }
+  .editor-toolbar {
+    gap: 0;
+  }
+}
+
+.index-backdrop {
+  display: none;
+}
+.revision-compare {
+  display: grid;
+  gap: 12px;
+}
+.revision-compare section {
+  min-width: 0;
+}
+.revision-compare h3 {
+  font: inherit;
+  font-weight: 600;
+}
+.revision-compare pre {
+  max-height: 18dvh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  background: var(--paper);
+  font:
+    14px/1.65 "Literata",
+    Georgia,
+    serif;
+}
+@media (max-width: 800px) {
+  .index-backdrop {
+    display: block;
+    position: absolute;
+    z-index: 3;
+    inset: 0;
+    border: 0;
+    background: #0006;
+  }
+  .studio:not(.tree-hidden) .project-panel {
+    box-shadow: 8px 0 24px #0002;
+  }
 }

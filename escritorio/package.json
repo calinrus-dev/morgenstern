@@ -10,13 +10,15 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit",
-    "test": "vitest run src && node --test scripts/engine.test.cjs",
+    "test": "vitest run src && node --test scripts/engine.test.cjs scripts/web.test.cjs",
     "desktop:dev": "tauri dev",
     "engine:build": "node scripts/build-engine.mjs",
     "desktop:build": "tauri build",
     "tauri": "tauri",
     "desktop:build:portable": "npm run engine:build && tauri build --config src-tauri/tauri.portable.conf.json",
-    "native:build": "node scripts/build-native.mjs"
+    "native:build": "node scripts/build-native.mjs",
+    "web:serve": "node scripts/web.cjs",
+    "web:local": "node --env-file-if-exists=../.env scripts/web.cjs --local"
   },
   "dependencies": {
     "lucide-react": "^1.49.0",

@@ -6,8 +6,18 @@ export function countWords(text: string): number {
 export function flattenNodes(nodes: WorkNode[]): WorkNode[] {
   return nodes.flatMap((node) => [node, ...flattenNodes(node.children)]);
 }
-export function draftKey(root: string, project: string, path: string): string {
-  return `morgenstern:draft:${JSON.stringify([root, project, path])}`;
+export function accountStoragePrefix(id: string): string {
+  return `morgenstern:account:${JSON.stringify(id)}:`;
+}
+
+export function draftKey(
+  root: string,
+  project: string,
+  path: string,
+  accountId?: string,
+): string {
+  const prefix = accountId ? accountStoragePrefix(accountId) : "morgenstern:";
+  return `${prefix}draft:${JSON.stringify([root, project, path])}`;
 }
 export function insertText(
   content: string,

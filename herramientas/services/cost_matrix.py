@@ -9,6 +9,9 @@ from __future__ import annotations
 
 # Tarifas aproximadas por millón de tokens; verificar en la web oficial antes de producción.
 MATRIZ_COSTES_LLM: dict[str, dict[str, float]] = {
+    "openai/gpt-6.1-terra": {"in": 1.0, "out": 5.0},
+    "openai/gpt-5.4-mini": {"in": 0.75, "out": 4.50},
+    "openai/gpt-4.1-mini": {"in": 0.40, "out": 1.60},
     "openai/gpt-4o": {"in": 2.50, "out": 10.00},
     "openai/gpt-4o-mini": {"in": 0.15, "out": 0.60},
     "openai/gpt-4-turbo": {"in": 10.00, "out": 30.00},

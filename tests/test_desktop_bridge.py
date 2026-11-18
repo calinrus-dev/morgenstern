@@ -247,3 +247,44 @@ async def test_external_workspace_uses_packaged_domain_prompts(tmp_path: Path) -
     assert cargar_system_prompt("redactor", proyecto=slug, root_dir=tmp_path) == expected.read_text(
         encoding="utf-8"
     )
+
+
+@pytest.mark.parametrize("schema", ["novela", "manual_tecnico"])
+async def test_titulos_editoriales_conservan_grafia_entre_versiones(schema):
+    work = await request("create_project", title="La memoria de Irene", schema=schema)
+    slug = work["slug"]
+    project = await request("project", project=slug)
+    names = ["Río de la Plata", "La estación de Inés", "Qué pasó en París"][:len(project["levels"])]
+    slugs = []
+    for depth, name in enumerate(names):
+        await request("create_node", project=slug, title=name, slugs=slugs)
+        project = await request("project", project=slug)
+        node = project["nodes"][0]
+        for _ in range(depth):
+            node = node["children"][0]
+        assert node["title"] == name
+        slugs = node["slugs"]
+    document = await request("read", project=slug, path=node["document"])
+    assert document["title"] == names[-1]
+    version = await request(
+        "save", project=slug, path=document["path"], content="La lluvia golpeaba el andén.",
+        revision=document["revision"], latest=None,
+    )
+    assert version["title"] == names[-1]
+    listed = await request("project", project=slug)
+    entry = next(d for d in listed["documents"] if d["path"] == version["path"])
+    assert entry["title"] == names[-1]
+
+
+async def test_titulo_legacy_con_fuente_versionada():
+    slug, project = await create_book()
+    node = project["nodes"][0]["children"][0]
+    base = bridge.paths.ruta_proyecto(slug)
+    parent = (base / node["document"]).parent
+    (parent / "resumen_capitulo.md").unlink()
+    (parent / "borrador.md").unlink()
+    (parent / "texto_v001.md").write_text("# Año cero\n\nTexto", encoding="utf-8")
+    listed = await request("project", project=slug)
+    recovered = listed["nodes"][0]["children"][0]
+    assert recovered["title"] == "Año cero"
+    assert (await request("read", project=slug, path=recovered["document"]))["title"] == "Año cero"

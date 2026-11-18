@@ -29,6 +29,10 @@ usa **Conectar mi factoría** o **Configuración → Conectar otra factoría** c
 absolutas. Las preferencias se guardan en el directorio de datos del usuario.
 Las claves se leen del entorno o `.env` de la factoría; nunca se envían a React.
 
+## Estudio web y móvil
+
+La [edición web con cuentas](WEB.md) comparte el motor editorial y se puede instalar en el móvil desde el navegador. Cada cuenta tiene su biblioteca. Puedes crear una obra, escribir un capítulo en el teléfono y continuar en otro dispositivo conectado al mismo servidor. El [asistente de OpenAI](OPENAI.md) se configura en el servidor o en el equipo que ejecuta el escritorio.
+
 ## Funciones
 
 - Biblioteca y creación de obras con esquemas de novela, saga, ensayo y manual.

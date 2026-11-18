@@ -37,6 +37,7 @@ class _OpenAICompatibleClient(LLMClient):
         api_connection_error_cls: type[BaseException],
         proveedor: str,
         extra_headers: dict[str, str] | None = None,
+        sdk_retries: int | None = None,
     ):
         super().__init__()
         from openai import AsyncOpenAI
@@ -59,6 +60,8 @@ class _OpenAICompatibleClient(LLMClient):
             "base_url": base_url,
             "timeout": self.timeout,
         }
+        if sdk_retries is not None:
+            client_kwargs["max_retries"] = sdk_retries
         if extra_headers:
             client_kwargs["default_headers"] = extra_headers
         self._client = AsyncOpenAI(**client_kwargs)
@@ -77,6 +80,9 @@ class _OpenAICompatibleClient(LLMClient):
         """Cierra el cliente ``AsyncOpenAI`` subyacente y sus conexiones."""
         await self._client.close()
 
+    def _generation_options(self) -> dict[str, Any]:
+        return {"temperature": self.temperature, "max_tokens": self.max_tokens}
+
     async def _do_generate(self, system_prompt: str, user_prompt: str) -> RespuestaLLM:
         response = await self._client.chat.completions.create(
             model=self.model,
@@ -84,8 +90,7 @@ class _OpenAICompatibleClient(LLMClient):
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            temperature=self.temperature,
-            max_tokens=self.max_tokens,
+            **self._generation_options(),
         )
         return self._respuesta_desde_openai(response)
 
@@ -113,8 +118,7 @@ class _OpenAICompatibleClient(LLMClient):
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
+            **self._generation_options(),
             "stream": True,
         }
         try:
@@ -209,8 +213,7 @@ class _OpenAICompatibleClient(LLMClient):
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": mensajes,
-            "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
+            **self._generation_options(),
         }
         if esquema_tools and self.proveedor in {"openai", "kimi"}:
             payload["tools"] = esquema_tools

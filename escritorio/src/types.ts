@@ -32,6 +32,12 @@ export interface Settings {
   model: string;
 }
 export interface Workspace {
+  openai?: {
+    configured: boolean;
+    officialEndpoint: boolean;
+    defaultModel: string;
+    models: string[];
+  };
   version: string;
   root: string;
   projects: Work[];
