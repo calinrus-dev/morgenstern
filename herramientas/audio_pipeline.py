@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -141,19 +142,31 @@ class KokoroTTS(MotorTTS):
         except ImportError:
             sess_opts = None
 
-        try:
-            self.kokoro = Kokoro(
-                str(self.model_dir / KOKORO_MODEL_FILENAME),
-                str(self.model_dir / KOKORO_VOICES_FILENAME),
-                session_options=sess_opts,  # type: ignore[call-arg]
-            )
-        except TypeError:
-            logger.warning("kokoro-onnx no soporta session_options; reintentando sin ella.")
-            self.kokoro = Kokoro(
-                str(self.model_dir / KOKORO_MODEL_FILENAME),
-                str(self.model_dir / KOKORO_VOICES_FILENAME),
-            )
+        modelo = str(self.model_dir / KOKORO_MODEL_FILENAME)
+        voces = str(self.model_dir / KOKORO_VOICES_FILENAME)
         self.sample_rate = 24000
+        try:
+            argumentos = inspect.signature(Kokoro).bind(modelo, voces, session_options=sess_opts)
+        except (TypeError, ValueError):
+            pass
+        else:
+            self.kokoro = Kokoro(*argumentos.args, **argumentos.kwargs)
+            return
+
+        if sess_opts is not None and hasattr(Kokoro, "from_session"):
+            try:
+                from kokoro_onnx.session import resolve_providers
+            except ImportError:
+                pass
+            else:
+                sesion = ort.InferenceSession(
+                    modelo, sess_options=sess_opts, providers=resolve_providers()
+                )
+                self.kokoro = Kokoro.from_session(sesion, voces)
+                return
+
+        # Las versiones antiguas seleccionan sus proveedores dentro del constructor.
+        self.kokoro = Kokoro(modelo, voces)
 
     def _descargar_modelos_si_faltan(self) -> None:
         modelo = self.model_dir / KOKORO_MODEL_FILENAME

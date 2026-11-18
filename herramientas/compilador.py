@@ -13,12 +13,16 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Any
+from tempfile import NamedTemporaryFile
+from typing import TYPE_CHECKING, Any
 
 from herramientas import config
 from herramientas import paths as paths_mod
 from herramientas.typo_fixer import normalizar_texto
-from herramientas.utils.hash_utils import SourceHasher
+from herramientas.utils.hash_utils import SourceHasher, hash_archivo
+
+if TYPE_CHECKING:
+    from herramientas.services import DistributionManifest, ManifestManager
 
 logger = logging.getLogger("morgenstern.compilador")
 ROOT_DIR = config.ROOT_DIR
@@ -231,6 +235,10 @@ class CompiladorEPUB:
                 "typo_fix": self.aplicar_typo_fix,
             }
         )
+        creditos = self.ruta_proyecto / "recursos" / "creditos.md"
+        if creditos.is_file():
+            hasher.update_text("recursos/creditos.md")
+            hasher.update_file(creditos)
         hasher.update_file(self.portada)
         hasher.update_module_version("ebooklib")
         hasher.update_module_version("markdown")
@@ -269,16 +277,61 @@ class CompiladorEPUB:
         *,
         manifest_manager: Any = None,
     ) -> Path:
+        ruta, _ = self.compilar_con_estado(output, manifest_manager=manifest_manager)
+        return ruta
+
+    def compilar_con_estado(
+        self,
+        output: Path,
+        *,
+        manifest_manager: ManifestManager | None = None,
+        hash_por_nivel: dict[str, str] | None = None,
+        grafo: dict[str, list[str]] | None = None,
+    ) -> tuple[Path, bool]:
+        """Devuelve la ruta y si se reutilizó exactamente la edición verificada."""
         from herramientas.services import ManifestManager
+        from herramientas.validadores import ValidadorMorgenstern
 
         mm = manifest_manager if isinstance(manifest_manager, ManifestManager) else None
-        manifest = mm.cargar() if mm else None
         hash_fuentes = self.hash_fuentes()
+        if mm is not None:
+            manifest = mm.cargar()
+            if (
+                not mm.niveles_desactualizados(manifest, hash_por_nivel or {})
+                and mm.epub_actualizado(manifest, output, hash_fuentes)
+            ):
+                logger.info("[EPUB] Sin cambios detectados; usando caché verificada.")
+                return output, True
 
-        if manifest is not None and manifest.hash_epub == hash_fuentes and output.exists():
-            logger.info("[EPUB] Sin cambios detectados; usando caché.")
-            return output
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=output.parent, suffix=".epub", delete=False) as archivo:
+            temporal = Path(archivo.name)
+        try:
+            self._escribir_epub(temporal)
+            valido, fallos = ValidadorMorgenstern.validar_epub(temporal)
+            if not valido:
+                raise ValueError(f"El EPUB generado no supera la validación: {', '.join(fallos)}")
 
+            if mm is None:
+                temporal.replace(output)
+            else:
+                hash_resultado = hash_archivo(temporal)
+
+                def publicar(manifest: DistributionManifest) -> None:
+                    temporal.replace(output)
+                    manifest.hash_epub = hash_fuentes
+                    manifest.hash_archivo_epub = hash_resultado
+                    if hash_por_nivel is not None:
+                        manifest.hash_por_nivel = hash_por_nivel
+                    if grafo is not None:
+                        manifest.grafo_dependencias = grafo
+
+                mm.actualizar_bajo_lock(publicar)
+        finally:
+            temporal.unlink(missing_ok=True)
+        return output, False
+
+    def _escribir_epub(self, output: Path) -> None:
         try:
             from ebooklib import epub
         except ImportError as exc:
@@ -398,16 +451,7 @@ class CompiladorEPUB:
         # EpubNav se genera automáticamente a partir de book.toc.
         book.add_item(epub.EpubNav())
 
-        output.parent.mkdir(parents=True, exist_ok=True)
-        epub.write_epub(str(output), book)
-
-        if mm is not None:
-            # Registra el hash bajo lock recargando el manifiesto en disco:
-            # los pipelines de entrega corren en paralelo y un guardado con
-            # snapshot obsoleto pisaría los hashes de los demás pasos.
-            mm.actualizar_bajo_lock(lambda m: setattr(m, "hash_epub", hash_fuentes))
-
-        return output
+        epub.write_epub(str(output), book, {"raise_exceptions": True})
 
 
 def _parse_args() -> argparse.Namespace:

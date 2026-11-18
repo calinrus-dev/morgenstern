@@ -85,7 +85,12 @@ class ManifestManager:
         ruta_epub: Path,
         hash_capitulos: str,
     ) -> bool:
-        return ruta_epub.exists() and manifest.hash_epub == hash_capitulos
+        if manifest.hash_epub != hash_capitulos or not manifest.hash_archivo_epub:
+            return False
+        try:
+            return self.hash_archivo(ruta_epub) == manifest.hash_archivo_epub
+        except FileNotFoundError:
+            return False
 
     def audio_actualizado(
         self,
@@ -160,8 +165,9 @@ class ManifestManager:
             manifest.hash_audio = hash_audio
         if hash_video is not None:
             manifest.hash_video = hash_video
-        if hash_epub is not None:
+        if hash_epub is not None and hash_epub != manifest.hash_epub:
             manifest.hash_epub = hash_epub
+            manifest.hash_archivo_epub = None
         if grafo_dependencias is not None:
             manifest.grafo_dependencias = grafo_dependencias
         return manifest

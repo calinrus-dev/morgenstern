@@ -214,9 +214,7 @@ class DeliveryPipeline:
             encoding="utf-8",
         )
 
-    def _hash_por_capitulo(
-        self, compilador: CompiladorEPUB
-    ) -> tuple[dict[str, str], dict[str, list[str]]]:
+    def _hash_por_capitulo(self) -> tuple[dict[str, str], dict[str, list[str]]]:
         """Calcula hashes por capítulo y grafo de dependencias estructurales."""
         sources: dict[str, Path] = {}
         slugs_por_nivel: list[tuple[str, ...]] = []
@@ -254,55 +252,13 @@ class DeliveryPipeline:
                 fecha_publicacion=self.metadatos_epub.get("fecha_publicacion"),
                 slugs=self.slugs or None,
             )
-            hash_fuentes = compilador.hash_fuentes()
-            hash_por_capitulo, grafo = self._hash_por_capitulo(compilador)
-
-            # Snapshot atómico del estado previo: invalida la caché si hay
-            # niveles desactualizados y captura el hash anterior para decidir
-            # ``skipped`` contra el estado real previo al paso.
-            estado_previo: dict[str, Any] = {}
-
-            def _invalidar_si_desactualizado(manifest: DistributionManifest) -> None:
-                estado_previo["hash_epub"] = manifest.hash_epub
-                desactualizados = self.manifest_manager.niveles_desactualizados(
-                    manifest, hash_por_capitulo
-                )
-                estado_previo["desactualizados"] = desactualizados
-                if desactualizados:
-                    manifest.hash_epub = None
-
-            self.manifest_manager.actualizar_bajo_lock(_invalidar_si_desactualizado)
-            desactualizados: set[str] = estado_previo["desactualizados"]
-            if desactualizados:
-                logger.info(
-                    "[EPUB] Niveles desactualizados por dependencias: %s",
-                    sorted(desactualizados),
-                )
-
-            skipped = (
-                not desactualizados
-                and estado_previo["hash_epub"] == hash_fuentes
-                and ruta_salida.exists()
-            )
-            ruta_generada = await asyncio.to_thread(
-                compilador.compilar,
+            hashes, grafo = await asyncio.to_thread(self._hash_por_capitulo)
+            ruta_generada, skipped = await asyncio.to_thread(
+                compilador.compilar_con_estado,
                 ruta_salida,
                 manifest_manager=self.manifest_manager,
-            )
-
-            def _registrar_epub(manifest: DistributionManifest) -> None:
-                self.manifest_manager.actualizar(
-                    manifest,
-                    hash_por_nivel=hash_por_capitulo,
-                    hash_epub=hash_fuentes,
-                    grafo_dependencias=grafo,
-                )
-
-            self.manifest_manager.actualizar_bajo_lock(_registrar_epub)
-            logger.info(
-                "[EPUB] %s (hash=%s...)",
-                "usando caché" if skipped else "regenerado",
-                hash_fuentes[:16],
+                hash_por_nivel=hashes,
+                grafo=grafo,
             )
             self.resultado["epub"] = {
                 "ok": True,

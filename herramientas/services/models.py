@@ -303,6 +303,7 @@ class DistributionManifest:
     hash_epub: str | None = None
     grafo_dependencias: dict[str, list[str]] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
+    hash_archivo_epub: str | None = None
 
     @property
     def hash_por_capitulo(self) -> dict[str, str]:
@@ -315,6 +316,7 @@ class DistributionManifest:
             "hash_audio": self.hash_audio,
             "hash_video": self.hash_video,
             "hash_epub": self.hash_epub,
+            "hash_archivo_epub": self.hash_archivo_epub,
             "grafo_dependencias": self.grafo_dependencias,
             "timestamp": self.timestamp.isoformat(),
         }
@@ -327,6 +329,7 @@ class DistributionManifest:
             hash_audio=data.get("hash_audio"),
             hash_video=data.get("hash_video"),
             hash_epub=data.get("hash_epub"),
+            hash_archivo_epub=data.get("hash_archivo_epub"),
             grafo_dependencias=dict(data.get("grafo_dependencias", {})),
             timestamp=datetime.fromisoformat(data.get("timestamp", datetime.now(UTC).isoformat())),
         )

@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from herramientas.compilador import CompiladorEPUB
 from herramientas.services import DeliveryPipeline, DeliveryPipelineError, ManifestManager
 
 
@@ -32,8 +33,7 @@ def pipeline(tmp_path, monkeypatch):
     return DeliveryPipeline(proyecto="demo", titulo="Demo", autor="Tester")
 
 
-def _configurar_hash_fuentes(mock_epub_cls, mock_audio_cls, mock_video_cls) -> None:
-    mock_epub_cls.return_value.hash_fuentes = lambda: "hash_epub"
+def _configurar_hash_fuentes(mock_audio_cls, mock_video_cls) -> None:
     mock_audio_cls.return_value.hash_fuentes = lambda: "hash_audio"
     mock_video_cls.return_value.hash_fuentes = lambda: "hash_video"
 
@@ -62,10 +62,10 @@ async def test_exportar_exitoso(tmp_path: Path, tmp_proyecto: str) -> None:
             / f"{tmp_proyecto}_trailer.mp4"
         )
 
-        mock_epub_cls.return_value.compilar.return_value = epub_path
+        mock_epub_cls.return_value.compilar_con_estado.return_value = (epub_path, False)
         mock_audio_cls.return_value.renderizar.return_value = audio_paths
         mock_video_cls.return_value.renderizar.return_value = video_path
-        _configurar_hash_fuentes(mock_epub_cls, mock_audio_cls, mock_video_cls)
+        _configurar_hash_fuentes(mock_audio_cls, mock_video_cls)
 
         pipeline = DeliveryPipeline(proyecto=tmp_proyecto, titulo="Obra de prueba", autor="Test")
         resultado = await pipeline.exportar()
@@ -117,10 +117,10 @@ async def test_exportar_continua_aunque_falle_un_paso(tmp_path: Path, tmp_proyec
             / f"{tmp_proyecto}_trailer.mp4"
         )
 
-        mock_epub_cls.return_value.compilar.side_effect = ValueError("Sin capítulos")
+        mock_epub_cls.return_value.compilar_con_estado.side_effect = ValueError("Sin capítulos")
         mock_audio_cls.return_value.renderizar.return_value = audio_paths
         mock_video_cls.return_value.renderizar.return_value = video_path
-        _configurar_hash_fuentes(mock_epub_cls, mock_audio_cls, mock_video_cls)
+        _configurar_hash_fuentes(mock_audio_cls, mock_video_cls)
 
         pipeline = DeliveryPipeline(proyecto=tmp_proyecto)
         resultado = await pipeline.exportar()
@@ -147,10 +147,10 @@ async def test_exportar_titulo_por_defecto_igual_a_proyecto(
         patch("herramientas.services.delivery_pipeline.PipelineVideo") as mock_video_cls,
         patch("herramientas.services.delivery_pipeline.config.ROOT_DIR", tmp_path),
     ):
-        mock_epub_cls.return_value.compilar.return_value = tmp_path / "x.epub"
+        mock_epub_cls.return_value.compilar_con_estado.return_value = (tmp_path / "x.epub", False)
         mock_audio_cls.return_value.renderizar.return_value = []
         mock_video_cls.return_value.renderizar.return_value = tmp_path / "x.mp4"
-        _configurar_hash_fuentes(mock_epub_cls, mock_audio_cls, mock_video_cls)
+        _configurar_hash_fuentes(mock_audio_cls, mock_video_cls)
 
         pipeline = DeliveryPipeline(proyecto=tmp_proyecto)
         await pipeline.exportar()
@@ -171,10 +171,10 @@ async def test_exportar_crea_directorios_distribucion(tmp_path: Path, tmp_proyec
         epub_path = (
             tmp_path / "proyectos" / tmp_proyecto / "distribucion" / "epub" / f"{tmp_proyecto}.epub"
         )
-        mock_epub_cls.return_value.compilar.return_value = epub_path
+        mock_epub_cls.return_value.compilar_con_estado.return_value = (epub_path, False)
         mock_audio_cls.return_value.renderizar.return_value = []
         mock_video_cls.return_value.renderizar.return_value = tmp_path / "x.mp4"
-        _configurar_hash_fuentes(mock_epub_cls, mock_audio_cls, mock_video_cls)
+        _configurar_hash_fuentes(mock_audio_cls, mock_video_cls)
 
         pipeline = DeliveryPipeline(proyecto=tmp_proyecto)
         await pipeline.exportar()
@@ -199,8 +199,7 @@ async def test_exportar_ejecuta_todos_los_formatos(pipeline, tmp_path):
         patch("herramientas.services.delivery_pipeline.PipelineAudio") as mock_audio,
         patch("herramientas.services.delivery_pipeline.PipelineVideo") as mock_video,
     ):
-        mock_epub.return_value.compilar = lambda ruta, manifest_manager=None: ruta_epub
-        mock_epub.return_value.hash_fuentes = lambda: "hash_epub"
+        mock_epub.return_value.compilar_con_estado.return_value = (ruta_epub, False)
         mock_audio.return_value.renderizar = lambda ruta, manifest_manager=None: [ruta_audio]
         mock_audio.return_value.hash_fuentes = lambda: "hash_audio"
         mock_video.return_value.renderizar = lambda ruta, manifest_manager=None: ruta_video
@@ -226,8 +225,7 @@ async def test_exportar_aisla_errores(pipeline, tmp_path):
         patch("herramientas.services.delivery_pipeline.CompiladorEPUB") as mock_epub,
         patch("herramientas.services.delivery_pipeline.PipelineAudio") as mock_audio,
     ):
-        mock_epub.return_value.compilar = lambda ruta, manifest_manager=None: ruta_epub
-        mock_epub.return_value.hash_fuentes = lambda: "hash_epub"
+        mock_epub.return_value.compilar_con_estado.return_value = (ruta_epub, False)
 
         def _fallar(*args, **kwargs):
             raise RuntimeError("TTS falló")
@@ -298,8 +296,7 @@ async def test_exportar_con_slugs_pasa_slugs_a_compilador(
             / "epub"
             / f"{tmp_proyecto}_001_arco_001_cap.epub"
         )
-        mock_epub_cls.return_value.compilar.return_value = epub_path
-        mock_epub_cls.return_value.hash_fuentes = lambda: "hash_epub"
+        mock_epub_cls.return_value.compilar_con_estado.return_value = (epub_path, False)
 
         pipeline = DeliveryPipeline(
             proyecto=tmp_proyecto,
@@ -326,16 +323,10 @@ def rutas_aisladas(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _mockear_pasos_con_salidas_reales(
-    mock_epub_cls: MagicMock,
     mock_audio_cls: MagicMock,
     mock_video_cls: MagicMock,
 ) -> None:
     """Configura los mocks para que generen archivos reales y hashes estables."""
-
-    def _compilar(ruta: Path, manifest_manager: object = None) -> Path:
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        ruta.write_text("epub", encoding="utf-8")
-        return ruta
 
     def _renderizar_audio(ruta_dir: Path, manifest_manager: object = None) -> list[Path]:
         salida = ruta_dir / "capitulo_001.wav"
@@ -348,10 +339,9 @@ def _mockear_pasos_con_salidas_reales(
         ruta.write_text("mp4", encoding="utf-8")
         return ruta
 
-    mock_epub_cls.return_value.compilar = _compilar
     mock_audio_cls.return_value.renderizar = _renderizar_audio
     mock_video_cls.return_value.renderizar = _renderizar_video
-    _configurar_hash_fuentes(mock_epub_cls, mock_audio_cls, mock_video_cls)
+    _configurar_hash_fuentes(mock_audio_cls, mock_video_cls)
 
 
 @pytest.mark.asyncio
@@ -362,11 +352,10 @@ async def test_exportar_skipped_refleja_cache_real(
 ) -> None:
     """Primera ejecución skipped=False; segunda con mismas fuentes skipped=True."""
     with (
-        patch("herramientas.services.delivery_pipeline.CompiladorEPUB") as mock_epub_cls,
         patch("herramientas.services.delivery_pipeline.PipelineAudio") as mock_audio_cls,
         patch("herramientas.services.delivery_pipeline.PipelineVideo") as mock_video_cls,
     ):
-        _mockear_pasos_con_salidas_reales(mock_epub_cls, mock_audio_cls, mock_video_cls)
+        _mockear_pasos_con_salidas_reales(mock_audio_cls, mock_video_cls)
 
         primero = await DeliveryPipeline(proyecto=tmp_proyecto).exportar()
         segundo = await DeliveryPipeline(proyecto=tmp_proyecto).exportar()
@@ -386,17 +375,54 @@ async def test_exportar_concurrente_persiste_todos_los_hashes(
 ) -> None:
     """Los pasos paralelos no se sobrescriben: los tres hashes queden en el manifiesto."""
     with (
-        patch("herramientas.services.delivery_pipeline.CompiladorEPUB") as mock_epub_cls,
         patch("herramientas.services.delivery_pipeline.PipelineAudio") as mock_audio_cls,
         patch("herramientas.services.delivery_pipeline.PipelineVideo") as mock_video_cls,
     ):
-        _mockear_pasos_con_salidas_reales(mock_epub_cls, mock_audio_cls, mock_video_cls)
+        _mockear_pasos_con_salidas_reales(mock_audio_cls, mock_video_cls)
 
         resultado = await DeliveryPipeline(proyecto=tmp_proyecto).exportar()
 
     assert resultado["ok"] is True
     manifest = ManifestManager(tmp_proyecto).cargar()
-    assert manifest.hash_epub == "hash_epub"
+    compilador = CompiladorEPUB(tmp_proyecto, tmp_proyecto, "MORGENSTERN")
+    assert manifest.hash_epub == compilador.hash_fuentes()
     assert manifest.hash_audio == "hash_audio"
     assert manifest.hash_video == "hash_video"
     assert manifest.hash_por_nivel
+
+
+@pytest.mark.asyncio
+async def test_entrega_repara_epub_truncado(tmp_proyecto: str) -> None:
+    from ebooklib import epub
+
+    async def exportar() -> dict:
+        resultado = await DeliveryPipeline(proyecto=tmp_proyecto).exportar(formatos={"epub"})
+        assert resultado["ok"], resultado["epub"]
+        return resultado["epub"]
+
+    primera = await exportar()
+    ruta = primera["ruta"]
+    assert primera["skipped"] is False
+    ruta.write_bytes(ruta.read_bytes()[:64])
+
+    reparada = await exportar()
+    assert reparada["skipped"] is False
+    libro = epub.read_epub(str(ruta))
+    assert b"Texto de prueba." in libro.get_item_with_id("cap1").get_content()
+    assert (await exportar())["skipped"] is True
+
+
+@pytest.mark.asyncio
+async def test_entrega_actualiza_creditos(tmp_proyecto: str, tmp_path: Path) -> None:
+    from ebooklib import epub
+
+    proyecto = tmp_path / "proyectos" / tmp_proyecto
+    creditos = proyecto / "recursos" / "creditos.md"
+    creditos.parent.mkdir()
+    for texto in ("Edición original", "Edición revisada"):
+        creditos.write_text(texto, encoding="utf-8")
+        resultado = await DeliveryPipeline(proyecto=tmp_proyecto).exportar(formatos={"epub"})
+        assert resultado["ok"], resultado["epub"]
+        assert resultado["epub"]["skipped"] is False
+        libro = epub.read_epub(str(resultado["epub"]["ruta"]))
+        assert texto.encode() in libro.get_item_with_id("creditos").get_content()

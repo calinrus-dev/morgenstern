@@ -71,7 +71,7 @@ def test_compilar_sin_capitulos(tmp_path, monkeypatch):
         comp.compilar(tmp_path / "out.epub")
 
 
-def test_compilar_usa_cache(tmp_path, monkeypatch):
+def test_compilar_migra_cache_antigua(tmp_path, monkeypatch):
     from herramientas.services import ManifestManager
 
     monkeypatch.setattr(comp_mod, "ROOT_DIR", tmp_path)
@@ -92,7 +92,44 @@ def test_compilar_usa_cache(tmp_path, monkeypatch):
     comp = CompiladorEPUB("test", "T", "A")
     ruta = comp.compilar(output, manifest_manager=mm)
     assert ruta == output
+    assert mm.cargar().hash_archivo_epub == mm.hash_archivo(output)
+    with monkeypatch.context() as contexto:
+        contexto.setattr(comp, "_escribir_epub", lambda _: pytest.fail("Se regeneró el EPUB"))
+        assert comp.compilar(output, manifest_manager=mm) == output
 
 
 def test_css_default_no_vacio():
     assert "body" in CSS_DEFAULT
+
+
+@pytest.mark.parametrize("escritura_interrumpida", [True, False])
+def test_recompilacion_fallida_conserva_edicion_anterior(tmp_path, escritura_interrumpida):
+    from unittest.mock import patch
+
+    from herramientas.services import ManifestManager
+
+    mm = ManifestManager("test")
+    comp = CompiladorEPUB("test", "T", "A")
+    cap_dir = comp.ruta_proyecto / "arcos" / "001_arco" / "capitulos" / "001_cap"
+    cap_dir.mkdir(parents=True)
+    fuente = cap_dir / "texto_v1.md"
+    fuente.write_text("# Primera edición", encoding="utf-8")
+    destino = tmp_path / "salida" / "libro.epub"
+    comp.compilar(destino, manifest_manager=mm)
+    previa = destino.read_bytes()
+    manifest_previo = mm.ruta.read_bytes()
+    fuente.write_text("# Segunda edición", encoding="utf-8")
+
+    def escribir_parcial(temporal):
+        temporal.write_bytes(b"EPUB incompleto")
+        if escritura_interrumpida:
+            raise OSError("Disco lleno")
+
+    with (
+        patch.object(comp, "_escribir_epub", escribir_parcial),
+        pytest.raises(OSError if escritura_interrumpida else ValueError),
+    ):
+        comp.compilar(destino, manifest_manager=mm)
+    assert destino.read_bytes() == previa
+    assert mm.ruta.read_bytes() == manifest_previo
+    assert list(destino.parent.iterdir()) == [destino]

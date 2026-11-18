@@ -77,8 +77,7 @@ async def test_export_reporta_resultados(tmp_path: Path, tmp_proyecto: str) -> N
         patch("herramientas.services.delivery_pipeline.PipelineAudio") as mock_audio_cls,
         patch("herramientas.services.delivery_pipeline.PipelineVideo") as mock_video_cls,
     ):
-        mock_epub_cls.return_value.compilar.return_value = tmp_path / "x.epub"
-        mock_epub_cls.return_value.hash_fuentes = lambda: "hash_epub"
+        mock_epub_cls.return_value.compilar_con_estado.return_value = (tmp_path / "x.epub", False)
         mock_audio_cls.return_value.renderizar.return_value = [tmp_path / "x.wav"]
         mock_audio_cls.return_value.hash_fuentes = lambda: "hash_audio"
         mock_video_cls.return_value.renderizar.return_value = tmp_path / "x.mp4"

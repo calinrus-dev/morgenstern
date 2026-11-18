@@ -127,9 +127,13 @@ def test_epub_actualizado(manager):
     manifest = DistributionManifest(hash_por_nivel={}, hash_epub="hash")
     ruta = manager.ruta.parent / "test.epub"
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    ruta.write_text("", encoding="utf-8")
+    ruta.write_bytes(b"edicion original")
+    assert not manager.epub_actualizado(manifest, ruta, "hash")  # Manifiesto antiguo.
+    manifest.hash_archivo_epub = manager.hash_archivo(ruta)
     assert manager.epub_actualizado(manifest, ruta, "hash")
     assert not manager.epub_actualizado(manifest, ruta, "otro")
+    ruta.write_bytes(b"edicion distinta")
+    assert not manager.epub_actualizado(manifest, ruta, "hash")
 
 
 def test_construir_grafo():

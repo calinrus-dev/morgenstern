@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -64,6 +66,71 @@ def test_partir_por_palabras():
     partes = ap.KokoroTTS._partir_por_palabras("uno dos tres cuatro cinco", 10)
     assert all(len(p) <= 10 for p in partes)
     assert " ".join(partes) == "uno dos tres cuatro cinco"
+
+
+@pytest.fixture
+def kokoro_local(monkeypatch):
+    kokoro = SimpleNamespace()
+    ort = SimpleNamespace(SessionOptions=SimpleNamespace, InferenceSession=Mock())
+    monkeypatch.setitem(sys.modules, "kokoro_onnx", kokoro)
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    monkeypatch.setattr(ap.KokoroTTS, "_descargar_modelos_si_faltan", lambda self: None)
+    return kokoro, ort
+
+
+def test_kokoro_desde_sesion_respeta_proveedores_e_hilos(tmp_path, monkeypatch, kokoro_local):
+    paquete, ort = kokoro_local
+
+    class KokoroConSesion:
+        def __init__(self, modelo, voces):
+            pytest.fail("Se esperaba from_session")
+
+        from_session = Mock()
+
+    paquete.Kokoro = KokoroConSesion
+    proveedores = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    monkeypatch.setitem(
+        sys.modules, "kokoro_onnx.session", SimpleNamespace(resolve_providers=lambda: proveedores)
+    )
+    motor = ap.KokoroTTS(tmp_path)
+    opciones = ort.InferenceSession.call_args.kwargs["sess_options"]
+    assert opciones.intra_op_num_threads == ap.ONNX_INTRA_OP_THREADS
+    assert opciones.inter_op_num_threads == ap.ONNX_INTER_OP_THREADS
+    ort.InferenceSession.assert_called_once_with(
+        str(tmp_path / ap.KOKORO_MODEL_FILENAME), sess_options=opciones, providers=proveedores
+    )
+    KokoroConSesion.from_session.assert_called_once_with(
+        ort.InferenceSession.return_value, str(tmp_path / ap.KOKORO_VOICES_FILENAME)
+    )
+    assert motor.kokoro is KokoroConSesion.from_session.return_value
+
+
+def test_kokoro_propaga_error_interno_del_constructor(tmp_path, kokoro_local):
+    paquete, _ = kokoro_local
+
+    class KokoroConOpciones:
+        def __init__(self, modelo, voces, *, session_options=None):
+            assert session_options is not None
+            raise TypeError("fallo interno del motor")
+
+    paquete.Kokoro = KokoroConOpciones
+    with pytest.raises(TypeError, match="fallo interno del motor"):
+        ap.KokoroTTS(tmp_path)
+
+
+def test_kokoro_constructor_clasico(tmp_path, kokoro_local):
+    paquete, _ = kokoro_local
+
+    class KokoroClasico:
+        def __init__(self, modelo, voces):
+            self.rutas = (modelo, voces)
+
+    paquete.Kokoro = KokoroClasico
+    motor = ap.KokoroTTS(tmp_path)
+    assert motor.kokoro.rutas == (
+        str(tmp_path / ap.KOKORO_MODEL_FILENAME),
+        str(tmp_path / ap.KOKORO_VOICES_FILENAME),
+    )
 
 
 class _MockMotor(ap.MotorTTS):
