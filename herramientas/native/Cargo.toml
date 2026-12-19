@@ -3,7 +3,9 @@ name = "morgenstern-native"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.77.2"
-description = "Trabajos nativos de hashing y FFmpeg para MORGENSTERN"
+description = "Native Rust SHA-256 hashing and FFmpeg media worker for Morgenstern"
+license = "AGPL-3.0-only"
+repository = "https://github.com/calinrus-dev/morgenstern"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

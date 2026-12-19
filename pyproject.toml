@@ -6,22 +6,28 @@ build-backend = "setuptools.build_meta"
 name = "morgenstern"
 # La versión es dinámica: fuente única en herramientas/__init__.py (__version__).
 dynamic = ["version"]
-description = "Factoría transmedia de manufactura literaria automatizada."
+description = "Local-first writing studio and editorial production pipeline: React + Tauri 2 desktop, multi-account web studio, Rust media core, and Python orchestration."
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "Proprietary"}
+license = {text = "AGPL-3.0-only"}
 authors = [
-    {name = "MORGENSTERN"},
+    {name = "Calin Rus"},
 ]
-keywords = ["epub", "tts", "llm", "publishing", "transmedia"]
+keywords = ["epub", "tts", "llm", "publishing", "tauri", "writing-studio"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "License :: OSI Approved :: GNU Affero General Public License v3 (AGPLv3)",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
 ]
+
+[project.urls]
+Homepage = "https://github.com/calinrus-dev/morgenstern"
+Repository = "https://github.com/calinrus-dev/morgenstern"
+Issues = "https://github.com/calinrus-dev/morgenstern/issues"
 dependencies = [
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0",
