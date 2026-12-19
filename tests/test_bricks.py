@@ -1,3 +1,5 @@
+import pytest
+
 from herramientas import bricks
 
 
@@ -88,6 +90,40 @@ def test_crear_personaje_genera_ficha_modular(tmp_path, monkeypatch):
     assert "## PSIQUE Y PERSONALIDAD" in contenido
     assert "Vlad Tenebris" in contenido
     assert "Oscuridad" in contenido
+
+
+def test_creacion_con_prefijo_conserva_los_documentos_existentes(tmp_path, monkeypatch):
+    monkeypatch.setattr(bricks, "ROOT_DIR", tmp_path)
+    slug = "test_colision"
+    bricks.init_proyecto(slug=slug)
+    character = bricks.crear_personaje(slug, nombre="Ana")
+    arc = bricks.crear_arco(slug, titulo="Llegada")
+    chapter = bricks.crear_capitulo(slug, arc.name, titulo="El umbral")
+    files = [character / "ficha.md", character / "evolucion.md", chapter / "borrador.md"]
+    for file in files:
+        file.write_text(f"Notas originales: {file.name}", encoding="utf-8")
+
+    with pytest.raises(FileExistsError, match="ya existe"):
+        bricks.crear_personaje(slug, nombre="001 Ana")
+    with pytest.raises(FileExistsError, match="ya existe"):
+        bricks.crear_capitulo(slug, arc.name, titulo="001 El umbral")
+
+    for file in files:
+        assert file.read_text(encoding="utf-8") == f"Notas originales: {file.name}"
+
+
+def test_creacion_valida_la_longitud_del_identificador_con_prefijo(tmp_path, monkeypatch):
+    monkeypatch.setattr(bricks, "ROOT_DIR", tmp_path)
+    project = bricks.init_proyecto(slug="test_longitud")
+    title = "a" * 99
+
+    with pytest.raises(ValueError, match="excede 100 caracteres"):
+        bricks.crear_personaje(project.name, nombre=title)
+    with pytest.raises(ValueError, match="excede 100 caracteres"):
+        bricks.crear_arco(project.name, titulo=title)
+
+    assert not list((project / "personajes").iterdir())
+    assert not list((project / "arcos").iterdir())
 
 
 def test_init_proyecto_manual_tecnico_no_crea_mundo(tmp_path, monkeypatch):

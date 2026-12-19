@@ -65,6 +65,10 @@ class CanonReport:
         }
 
 
+def _nombres_personaje(nombre: str, datos: dict[str, Any]) -> set[str]:
+    return {nombre, datos.get("alias", ""), *datos.get("aliases", [])} - {""}
+
+
 class CanonIndex:
     """Índice canónico construido a partir del lore, personajes y cronología."""
 
@@ -76,7 +80,17 @@ class CanonIndex:
 
     # Versión del formato de caché; se incrementa al cambiar la estructura
     # serializada para invalidar cachés antiguas de proyectos reales.
-    CACHE_VERSION = 2
+    CACHE_VERSION = 3
+
+    PATRON_CAMPO_PERSONAJE = re.compile(
+        r"(nombre(?:\s+completo)?|alias(?:es)?|estado)\s*(?:\*\*|__)?\s*"
+        r"[:\-]\s*(?:\*\*|__)?\s*(.+)",
+        re.IGNORECASE,
+    )
+    PATRON_MUERTE = re.compile(
+        r"\b(?:murió|falleció|(?:está|fue|ha sido)\s+(?:muert[oa]|asesinad[oa]|caíd[oa]))\b",
+        re.IGNORECASE,
+    )
 
     def __init__(
         self,
@@ -194,35 +208,35 @@ class CanonIndex:
         # última ficha del archivo anterior (el dict es global multiarchivo).
         actual: str | None = None
         for linea in texto.splitlines():
-            linea_limpia = linea.strip().lstrip("#-* ")
-            match_nombre = re.match(r"(?:Nombre|nombre)\s*[:\-]\s*(.+)", linea_limpia)
-            if match_nombre:
-                nombre = self._normalizar_nombre(match_nombre.group(1))
-                if nombre not in self.personajes:
-                    alias = nombre.split()[0] if " " in nombre else ""
-                    self.personajes[nombre] = {"fuente": fuente, "alias": alias}
-                actual = nombre
+            linea_limpia = linea.strip().lstrip("#-*+_ ")
+            campo = self.PATRON_CAMPO_PERSONAJE.fullmatch(linea_limpia)
+            if campo:
+                etiqueta = campo.group(1).lower()
+                valor = campo.group(2)
+                if etiqueta.startswith("nombre"):
+                    actual = self._normalizar_nombre(valor) or None
+                    if actual is not None:
+                        alias = actual.split()[0] if " " in actual else ""
+                        self.personajes.setdefault(actual, {"fuente": fuente, "alias": alias})
+                elif actual is not None and etiqueta.startswith("alias"):
+                    aliases = self.personajes[actual].setdefault("aliases", [])
+                    for fragmento in re.split(r"[,;/]", valor):
+                        alias = self._normalizar_nombre(fragmento)
+                        if alias and alias not in aliases:
+                            aliases.append(alias)
+                elif actual is not None:
+                    self.personajes[actual]["estado"] = self._normalizar_estado(valor)
                 continue
-            match_estado = re.match(r"(?:Estado|estado)\s*[:\-]\s*(.+)", linea_limpia)
-            if match_estado:
-                # Asigna el estado al último nombre encontrado en ESTA ficha.
-                if actual is not None:
-                    self.personajes[actual]["estado"] = self._normalizar_estado(
-                        match_estado.group(1)
-                    )
-                continue
-            # Detección de muerte en narrativa.
-            match_muerte = re.search(
-                r"(?:murió|falleció|muerto|asesinado|caído)\s+(?:en\s+)?([^\.\n]{0,120})",
-                linea_limpia,
-                re.IGNORECASE,
-            )
-            if match_muerte and actual is not None:
-                self.personajes[actual]["estado"] = "muerto"
+
+            if actual is not None and (muerte := self.PATRON_MUERTE.search(linea_limpia)):
+                sujeto = self._normalizar_nombre(linea_limpia[:muerte.start()])
+                datos = self.personajes[actual]
+                if sujeto in _nombres_personaje(actual, datos):
+                    datos["estado"] = "muerto"
 
     def _normalizar_estado(self, estado: str) -> str:
         estado_lower = estado.lower()
-        if any(p in estado_lower for p in ("muerto", "fallecido", "asesinado", "caído")):
+        if re.search(r"\b(?:muert[oa]|fallecid[oa]|asesinad[oa]|caíd[oa])\b", estado_lower):
             return "muerto"
         if any(p in estado_lower for p in ("vivo", "viv", "superviviente")):
             return "vivo"
@@ -329,7 +343,7 @@ class CanonIndex:
     # ------------------------------------------------------------------
     @staticmethod
     def _normalizar_nombre(nombre: str) -> str:
-        return re.sub(r"[^\w\sáéíóúüñ]", "", nombre).strip().lower()
+        return " ".join(re.sub(r"[^\w\sáéíóúüñ]", "", nombre).lower().split())
 
     @staticmethod
     def _normalizar_lugar(nombre: str) -> str:
@@ -516,17 +530,23 @@ class CanonGuard:
     # -- Personajes ------------------------------------------------------
     def _auditar_personajes(self, texto: str) -> list[CanonFault]:
         fallos: list[CanonFault] = []
+        oraciones = [
+            (oracion.lower(), self.indice._normalizar_nombre(oracion))
+            for oracion in self._oraciones(texto)
+        ]
         for nombre, datos in self.indice.personajes.items():
             if datos.get("estado") != "muerto":
                 continue
-            alias = datos.get("alias", "")
-            for oracion in self._oraciones(texto):
-                lower = oracion.lower()
-                if nombre not in lower and (not alias or alias not in lower):
+            variantes = "|".join(
+                re.escape(variante) for variante in _nombres_personaje(nombre, datos)
+            )
+            patron = re.compile(rf"(?<!\w)(?:{variantes})(?!\w)")
+            for oracion, normalizada in oraciones:
+                if not patron.search(normalizada):
                     continue
                 if self._es_contexto_memoria(oracion):
                     continue
-                if any(v in lower for v in self.VERBOS_ACCION):
+                if any(v in oracion for v in self.VERBOS_ACCION):
                     display = nombre.title()
                     fallos.append(
                         CanonFault(

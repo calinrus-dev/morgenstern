@@ -1,0 +1,96 @@
+.character-directory .character-group + .character-group {
+  border-top: 1px solid var(--line);
+}
+
+.character-directory .character-name {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.character-directory .character-module {
+  padding-inline-start: 32px;
+}
+
+.character-appearances {
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.character-appearances-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 6px 16px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--accent);
+}
+
+.character-appearances-toggle:hover,
+.character-appearance-source:hover {
+  background: var(--hover);
+}
+
+.character-appearances-body {
+  max-height: min(320px, 42dvh);
+  overflow: auto;
+  padding: 0 16px 12px;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.character-appearances-body p {
+  margin: 4px 0 8px;
+  color: var(--muted);
+}
+
+.character-appearance-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.character-appearance-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+}
+
+.character-appearance-source > span {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.character-appearance-source > svg {
+  flex-shrink: 0;
+}
+
+.character-appearance-list small {
+  color: var(--muted);
+}
+
+.character-annotation {
+  min-height: 40px;
+  padding-inline: 12px;
+}
+
+@media (max-width: 800px) {
+  .character-directory button,
+  .character-appearances-toggle {
+    min-height: 44px;
+  }
+}

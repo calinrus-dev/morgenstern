@@ -166,20 +166,11 @@ class CompiladorEPUB:
         return nombre.replace("_", " ").title()
 
     def _listar_capitulos(self) -> list[Path]:
-        return [
-            cap
-            for caps in self._listar_capitulos_por_arco().values()
-            for cap in caps
-        ]
+        return [ruta for ruta, _ in self._listar_capitulos_con_slugs()]
 
-    def _listar_capitulos_por_arco(self) -> dict[str, list[Path]]:
-        """Lista los niveles hoja agrupados por su contenedor padre.
-
-        Mantiene el nombre legacy "arco" por compatibilidad, pero en esquemas
-        no novela el agrupador es el slug del nivel inmediatamente superior a
-        la hoja (parte, capítulo, etc.).
-        """
-        capitulos_por_arco: dict[str, list[Path]] = {}
+    def _listar_capitulos_con_slugs(self) -> list[tuple[Path, tuple[str, ...]]]:
+        """Lista el texto de cada nivel hoja en el orden completo de la obra."""
+        capitulos: list[tuple[Path, tuple[str, ...]]] = []
         root_dir = self.ruta_proyecto.parent.parent
         filtro = self.slugs if self.slugs else ()
         for ruta_nivel, slugs in paths_mod.iter_niveles_hoja_con_slugs(
@@ -202,10 +193,9 @@ class CompiladorEPUB:
                 if texto.exists():
                     ultima = texto
             if ultima is not None:
-                padre = slugs[-2] if len(slugs) >= 2 else slugs[0]
-                capitulos_por_arco.setdefault(padre, []).append(ultima)
+                capitulos.append((ultima, slugs))
 
-        return dict(sorted(capitulos_por_arco.items()))
+        return capitulos
 
     def hash_fuentes(self) -> str:
         """Devuelve una huella de todas las fuentes que influyen en el EPUB.
@@ -215,7 +205,8 @@ class CompiladorEPUB:
         cuando cambia cualquier ingrediente.
         """
         hasher = SourceHasher()
-        for ruta in self._listar_capitulos():
+        for ruta, slugs in self._listar_capitulos_con_slugs():
+            hasher.update_dict({"nivel": slugs})
             hasher.update_file(ruta)
         hasher.update_text(self.css)
         hasher.update_dict(
@@ -337,7 +328,7 @@ class CompiladorEPUB:
         except ImportError as exc:
             raise ImportError("Instala 'ebooklib': pip install ebooklib") from exc
 
-        capitulos = self._listar_capitulos()
+        capitulos = self._listar_capitulos_con_slugs()
         if not capitulos:
             raise ValueError("No hay capítulos procesados para compilar.")
 
@@ -417,33 +408,33 @@ class CompiladorEPUB:
             book.add_item(pagina_creditos)
             book.spine.append(pagina_creditos)
 
-        # Capítulos con TOC jerárquico por arco
+        # Cada sección del índice conserva todos sus padres dentro de la obra.
         toc: list[Any] = []
-        capitulos_por_arco = self._listar_capitulos_por_arco()
-        global_idx = 0
-        for nombre_arco, caps in capitulos_por_arco.items():
-            titulo_arco = self._limpiar_prefijo_numerico(nombre_arco)
-            seccion = epub.Section(titulo_arco)
-            items: list[epub.EpubHtml] = []
-            for ruta_capitulo in caps:
-                global_idx += 1
-                texto_md = ruta_capitulo.read_text(encoding="utf-8")
-                match = re.search(r"^#\s+(.+)$", texto_md, re.MULTILINE)
-                titulo_capitulo = match.group(1).strip() if match else f"Capítulo {global_idx}"
+        toc_por_padre: dict[tuple[str, ...], list[Any]] = {(): toc}
+        for numero, (ruta_capitulo, slugs) in enumerate(capitulos, start=1):
+            texto_md = ruta_capitulo.read_text(encoding="utf-8")
+            match = re.search(r"^#\s+(.+)$", texto_md, re.MULTILINE)
+            titulo_capitulo = match.group(1).strip() if match else f"Capítulo {numero}"
+            capitulo = epub.EpubHtml(
+                uid=f"cap{numero}",
+                file_name=f"capitulo_{numero}.xhtml",
+                title=titulo_capitulo,
+                lang=self.idioma,
+            )
+            capitulo.content = self._markdown_a_html(texto_md)
+            capitulo.add_item(style)
+            book.add_item(capitulo)
+            book.spine.append(capitulo)
 
-                html = self._markdown_a_html(texto_md)
-                capitulo = epub.EpubHtml(
-                    uid=f"cap{global_idx}",
-                    file_name=f"capitulo_{global_idx}.xhtml",
-                    title=titulo_capitulo,
-                    lang=self.idioma,
-                )
-                capitulo.content = html
-                capitulo.add_item(style)
-                book.add_item(capitulo)
-                book.spine.append(capitulo)
-                items.append(capitulo)
-            toc.append((seccion, items))
+            for profundidad, slug_padre in enumerate(slugs[:-1], start=1):
+                padres = slugs[:profundidad]
+                if padres not in toc_por_padre:
+                    items: list[Any] = []
+                    titulo = self._limpiar_prefijo_numerico(slug_padre)
+                    seccion = epub.Section(titulo, href=capitulo.file_name)
+                    toc_por_padre[padres[:-1]].append((seccion, items))
+                    toc_por_padre[padres] = items
+            toc_por_padre[slugs[:-1]].append(capitulo)
 
         book.toc = toc
         book.add_item(epub.EpubNcx())

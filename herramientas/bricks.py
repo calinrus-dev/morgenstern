@@ -66,6 +66,13 @@ _slugify = slugify
 _prefixed_name = prefixed_name
 
 
+def _crear_carpeta_nueva(ruta: Path) -> None:
+    try:
+        ruta.mkdir()
+    except FileExistsError as exc:
+        raise FileExistsError(f"La carpeta «{ruta.name}» ya existe") from exc
+
+
 def _render_template(src: Path, dst: Path, context: dict[str, Any]) -> None:
     """Renderiza un archivo Jinja2 a su destino."""
     env = Environment(
@@ -250,7 +257,7 @@ def preview_crear_nivel(
         )
 
     slug_limpio = slugify(slug or titulo or f"nuevo_{nivel.slug}")
-    nombre_carpeta = prefixed_name(ruta_contenedora, slug_limpio)
+    nombre_carpeta = validar_slug(prefixed_name(ruta_contenedora, slug_limpio), nivel.slug)
     return ruta_contenedora / nombre_carpeta
 
 
@@ -265,7 +272,7 @@ def crear_nivel(
     ruta_nivel = preview_crear_nivel(proyecto, *slugs_padres, slug=slug, titulo=titulo)
     ruta_contenedora = ruta_nivel.parent
     ruta_contenedora.mkdir(parents=True, exist_ok=True)
-    ruta_nivel.mkdir(parents=True, exist_ok=True)
+    _crear_carpeta_nueva(ruta_nivel)
     nivel_idx = len(slugs_padres)
     from herramientas.services import cargar_esquema_proyecto
 
@@ -401,9 +408,9 @@ def crear_personaje(
     ruta_personajes.mkdir(parents=True, exist_ok=True)
 
     slug_limpio = slugify(slug or nombre)
-    nombre_carpeta = prefixed_name(ruta_personajes, slug_limpio)
+    nombre_carpeta = validar_slug(prefixed_name(ruta_personajes, slug_limpio), "personaje")
     ruta_personaje = ruta_personajes / nombre_carpeta
-    ruta_personaje.mkdir(parents=True, exist_ok=True)
+    _crear_carpeta_nueva(ruta_personaje)
 
     context = {
         "nombre": nombre,

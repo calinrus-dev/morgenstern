@@ -92,6 +92,16 @@ test('Dos sesiones de una cuenta comparten cambios; otra cuenta conserva su prop
   const version = save.result.data.path;
   assert.match(version, /texto_v001\.md$/);
   assert.equal((await engine(first.cookie, 'read', { project, path: version })).result.data.content, 'Texto de la autora.');
+  const profile = await engine(later.cookie, 'create_character', { project, title: 'Autora' });
+  assert.equal(profile.status, 200, JSON.stringify(profile.result));
+  const character = profile.result.data.path.split('/').at(-1);
+  const appearances = await engine(first.cookie, 'character_appearances', { project, character });
+  assert.equal(appearances.status, 200, JSON.stringify(appearances.result));
+  const [source] = appearances.result.data.documents;
+  assert.equal(source.path, version);
+  assert.equal(source.revision, save.result.data.revision);
+  assert.equal(source.mentions, 1);
+  assert.equal((await engine(other.cookie, 'character_appearances', { project, character })).result.ok, false);
   assert.equal((await engine(first.cookie, 'save', { project, path, revision, content: 'Antiguo' })).status, 409);
   assert.equal((await call('/api/epub', { project })).status, 401);
   assert.notEqual((await call('/api/epub', { project }, other.cookie)).status, 200);
@@ -140,6 +150,7 @@ test('El asistente reserva cupos persistentes por cuenta y globales antes de cad
     assert.equal(env.OPENAI_API_KEY, chat.key);
     assert.equal(env.LLM_PROVIDER, 'openai');
     assert.equal(env.MORGENSTERN_WEB_CHAT, '1');
+    assert.equal(env.LLM_DAILY_BUDGET_LIMIT, undefined, 'El cupo web limita las consultas en SQLite');
     assert.equal(env.OPENAI_BASE_URL, 'https://api.openai.com/v1');
     assert.equal(env.MORGENSTERN_WEB_INVITE, undefined);
     if (requests.length === 2) return { ok: false, error: 'Diagnóstico interno del proveedor' };

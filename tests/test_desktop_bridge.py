@@ -181,6 +181,70 @@ async def test_characters_and_offline_diagnosis() -> None:
         await request("create_character", project="manual", title="Ada")
 
 
+async def test_character_appearances_use_current_versions_and_unambiguous_names() -> None:
+    slug, project = await create_book("saga")
+    node = project["nodes"][0]["children"][0]["children"][0]
+    person = await request("create_character", project=slug, title="Ada Alba")
+    await request("create_character", project=slug, title="Ada Ávila")
+    character = person["path"].split("/")[-1]
+    profile = bridge.paths.ruta_proyecto(slug) / person["path"] / "ficha.md"
+    original_profile = (
+        "---\naliases: [La Brújula]\n---\n\n"
+        + profile.read_text(encoding="utf-8")
+        + "\n- **Alias:** Lumbre\n"
+    )
+    profile.write_text(original_profile, encoding="utf-8")
+    initial = await request("character_appearances", project=slug, character=character)
+    assert initial["documents"] == []
+
+    doc = await request("read", project=slug, path=node["document"])
+    first = await request(
+        "save", project=slug, path=doc["path"], revision=doc["revision"],
+        content="Lumbre llegó temprano.",
+    )
+    current = await request(
+        "save", project=slug, path=first["path"], revision=first["revision"], latest=first["path"],
+        content=(
+            "Ada y Ada Ávila estaban en la estación.\n"
+            "ADA ALBA llamó a la puerta.\n"
+            "La Bru\u0301jula salió y ada alba no miró atrás.\n"
+            "Ada Albatros y alumbre."
+        ),
+    )
+    result = await request("character_appearances", project=slug, character=character)
+    assert result["names"] == ["Ada Alba", "La Brújula", "Lumbre"]
+    assert result["ambiguous"] == ["Ada"]
+    assert result["documents"] == [{
+        "path": current["path"],
+        "revision": current["revision"],
+        "line": 2,
+        "excerpt": "ADA ALBA llamó a la puerta.",
+        "mentions": 3,
+        "slugs": tuple(node["slugs"]),
+        "title": node["title"],
+    }]
+    assert profile.read_text(encoding="utf-8") == original_profile
+
+
+async def test_character_appearances_read_legacy_text_and_skip_template_draft() -> None:
+    slug, project = await create_book()
+    character = (await request("create_character", project=slug, title="Inés Moro"))["path"]
+    character = character.rsplit("/", 1)[-1]
+    base = bridge.paths.ruta_proyecto(slug)
+    draft = base / project["nodes"][0]["children"][0]["document"]
+    draft.write_text("Inés Moro no debe aparecer en los borradores.", encoding="utf-8")
+    found = await request("character_appearances", project=slug, character=character)
+    assert found["documents"] == []
+
+    legacy = draft.with_name("texto.md")
+    legacy.write_bytes("# La despedida\r\n\r\nInés salió al amanecer.".encode())
+    found = await request("character_appearances", project=slug, character=character)
+    assert found["documents"][0]["line"] == 3
+    assert found["documents"][0]["path"] == legacy.relative_to(base).as_posix()
+    saved = await request("read", project=slug, path=found["documents"][0]["path"])
+    assert found["documents"][0]["revision"] == saved["revision"]
+
+
 async def test_export_uses_unique_deliveries(tmp_path: Path) -> None:
     slug, project = await create_book()
     path = project["nodes"][0]["children"][0]["document"]

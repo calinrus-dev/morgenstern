@@ -156,7 +156,9 @@ def _nodes(project: str, schema: WorkSchema, parents: tuple[str, ...] = ()) -> l
         slugs = (*parents, validar_slug(path.name))
         leaf = len(slugs) == len(schema.niveles)
         latest = ultima_version_texto(path) if leaf else None
-        title = _node_title(path, level.slug, manuscript=latest or path / "texto.md")
+        if leaf and latest is None and (path / "texto.md").is_file():
+            latest = path / "texto.md"
+        title = _node_title(path, level.slug, manuscript=latest)
         result.append(
             {
                 "slugs": list(slugs),
@@ -180,7 +182,11 @@ def _summary(slug: str, base: Path) -> dict[str, Any]:
     config_file = base / "config_proyecto.md"
     title = _label(config_file) if config_file.exists() else slug.replace("_", " ").title()
     leaves = list(paths.iter_niveles_hoja_con_slugs(slug))
-    latest = [ultima_version_texto(path) for path, _ in leaves]
+    latest = [
+        ultima_version_texto(path)
+        or ((path / "texto.md") if (path / "texto.md").is_file() else None)
+        for path, _ in leaves
+    ]
     words = sum(len(p.read_text(encoding="utf-8").split()) for p in latest if p)
     return {
         "slug": slug,
@@ -211,9 +217,13 @@ def _documents(base: Path, schema: WorkSchema) -> list[dict[str, Any]]:
         group = "characters" if "personajes" in rel.parts else "manuscript"
         if rel.parts[0] in {"lore", "mundo", "cronologia", "linea_temporal", "tension", "cerebro"}:
             group = "lore"
-        result.append({
-            "path": rel.as_posix(), "title": _document_title(base, path, schema), "group": group,
-        })
+        result.append(
+            {
+                "path": rel.as_posix(),
+                "title": _document_title(base, path, schema),
+                "group": group,
+            }
+        )
     return result
 
 
@@ -385,7 +395,9 @@ async def dispatch(data: dict[str, Any]) -> dict[str, Any]:
                 or path.name.startswith("texto_v")
             ):
                 latest = ultima_version_texto(path.parent)
-                if latest and data.get("latest") != latest.relative_to(base).as_posix():
+                if latest and (
+                    path != latest or data.get("latest") != latest.relative_to(base).as_posix()
+                ):
                     raise ValueError("Existe una versión más reciente. Recárgala antes de guardar.")
                 version = siguiente_version_texto(path.parent)
                 path = path.parent / f"texto_v{version:03d}.md"
@@ -395,7 +407,7 @@ async def dispatch(data: dict[str, Any]) -> dict[str, Any]:
                 _atomic(backup.with_suffix(".md"), before)
                 _atomic(backup.with_suffix(".json"), json.dumps({"path": data["path"]}))
             _atomic(path, content)
-        return _document(base, path.relative_to(base).as_posix())
+            return _document(base, path.relative_to(base).as_posix())
     if action == "create_node":
         parents = data.get("slugs", [])
         if not isinstance(parents, list) or not all(isinstance(s, str) for s in parents):
@@ -421,8 +433,37 @@ async def dispatch(data: dict[str, Any]) -> dict[str, Any]:
         with lock_proyecto(project).acquire():
             path = bricks.crear_personaje(project, nombre=name)
         return {"path": path.relative_to(base).as_posix()}
+    if action == "character_appearances":
+        from herramientas.services.character_appearances import find_character_appearances
+
+        appearances = find_character_appearances(project, _text(data, "character"))
+        work_schema = cargar_esquema_proyecto(project, root_dir=paths.ROOT_DIR)
+        return {
+            "names": appearances.names,
+            "ambiguous": appearances.ambiguous,
+            "skipped": appearances.skipped,
+            "documents": [
+                {
+                    **asdict(appearance),
+                    "title": _node_title(
+                        (base / appearance.path).parent,
+                        work_schema.nivel_hoja().slug,
+                        manuscript=base / appearance.path,
+                    ),
+                }
+                for appearance in appearances.documents
+            ],
+        }
     if action == "history":
         return {"messages": _history(_chat_path(project, base, data))}
+    if action in {"review_status", "review"}:
+        from herramientas.desktop.editorial_review import review_chapter
+
+        return await review_chapter(project, base, data, generate=action == "review")
+    if action == "review_overview":
+        from herramientas.desktop.editorial_review import work_review_overview
+
+        return work_review_overview(project, base, _text(data, "profile"))
     if action == "chat":
         from herramientas.desktop.metered_client import MeteredClient
         from herramientas.providers import LLMClient, OpenAIClient, crear_cliente_llm
@@ -519,14 +560,26 @@ def main() -> None:
 
         if isinstance(exc, APIError):
             status = exc.status_code if isinstance(exc, APIStatusError) else None
+            error_code = {
+                "credit_balance_exhausted": "OPENAI_CREDITS",
+                "insufficient_quota": "OPENAI_QUOTA",
+            }.get(exc.code or "")
+            code = error_code or {
+                401: "OPENAI_KEY",
+                403: "OPENAI_ACCESS",
+                404: "OPENAI_MODEL",
+                429: "OPENAI_RATE",
+            }.get(status or 0, "OPENAI_UNAVAILABLE")
             message = {
-                401: "El proveedor rechazó la clave de API. Comprueba la configuración del motor.",
-                403: "La clave de API no tiene acceso a la operación o al modelo seleccionado.",
-                404: "El modelo solicitado no está disponible para este proyecto de API.",
-                429: "El proveedor ha limitado la petición. Revisa el saldo y los límites de uso.",
-            }.get(status or 0, "El proveedor no pudo completar la petición. Vuelve a intentarlo.")
+                "OPENAI_KEY": "OpenAI rechazó la clave de API del motor.",
+                "OPENAI_ACCESS": "La clave de API no tiene acceso a esta operación.",
+                "OPENAI_MODEL": "El modelo no está disponible para este proyecto de OpenAI.",
+                "OPENAI_CREDITS": "Se han agotado los créditos de la organización de OpenAI.",
+                "OPENAI_QUOTA": "OpenAI ha rechazado la petición por cuota o facturación.",
+                "OPENAI_RATE": "OpenAI ha limitado temporalmente las peticiones.",
+            }.get(code, "El proveedor no pudo completar la petición. Vuelve a intentarlo.")
             logger.warning("Falló la petición al proveedor de IA (HTTP %s)", status)
-            response = {"ok": False, "error": message}
+            response = {"ok": False, "error": message, "code": code}
         else:
             logger.exception("Falló la operación de escritorio")
             response = {"ok": False, "error": str(exc)}

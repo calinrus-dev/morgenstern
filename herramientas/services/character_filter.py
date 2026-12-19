@@ -29,10 +29,15 @@ FICHAS_MODULARES = ("ficha.md", "evolucion.md", "relaciones.md")
 
 def obtener_aliases(ruta_ficha: Path) -> list[str]:
     """Extrae los aliases de una ficha de personaje (YAML frontmatter o Markdown)."""
-    aliases: list[str] = []
     if not ruta_ficha.exists():
-        return aliases
+        return []
     contenido = ruta_ficha.read_text(encoding="utf-8")
+    return [alias.lower() for alias in extraer_aliases(contenido, fuente=ruta_ficha)]
+
+
+def extraer_aliases(contenido: str, *, fuente: Path | None = None) -> list[str]:
+    """Lee alias desde Markdown o YAML, conservando la grafía de la ficha."""
+    aliases: list[str] = []
 
     # 1. Frontmatter YAML: ``aliases: [a, b]`` o ``alias: "a, b"``.
     match = re.match(r"^---\s*\n(.*?)\n---\s*\n", contenido, re.DOTALL)
@@ -42,24 +47,23 @@ def obtener_aliases(ruta_ficha: Path) -> list[str]:
             if isinstance(data, dict):
                 aliases_val = data.get("aliases") or data.get("alias")
                 if isinstance(aliases_val, list):
-                    aliases.extend([str(a).lower().strip() for a in aliases_val])
+                    aliases.extend(str(a).strip() for a in aliases_val)
                 elif isinstance(aliases_val, str):
-                    aliases.extend(
-                        [a.lower().strip() for a in aliases_val.split(",") if a.strip()]
-                    )
+                    aliases.extend(a.strip() for a in aliases_val.split(",") if a.strip())
         except Exception as exc:
             logger.warning(
-                "[Personajes] Frontmatter YAML inválido en %s: %s", ruta_ficha, exc
+                "[Personajes] Frontmatter YAML inválido en %s (%s)", fuente, type(exc).__name__
             )
 
     # 2. Campo de alias en la sección de identidad: ``- **Alias:** Vlad, Tenebris``.
-    match_alias = re.search(r"-\s*\*\*Alias:\*\*\s*(.+)", contenido, re.IGNORECASE)
+    match_alias = re.search(r"-[ \t]*\*\*Alias:\*\*[ \t]*(.+)", contenido, re.IGNORECASE)
     if match_alias:
-        for val in match_alias.group(1).split(","):
-            val_clean = val.strip().lower()
-            val_clean = re.sub(r"[`*_]", "", val_clean)
-            if val_clean and val_clean not in aliases:
+        seen = {alias.lower() for alias in aliases}
+        for val in re.split(r"[,;|]", match_alias.group(1)):
+            val_clean = re.sub(r"[`*_]", "", val.strip())
+            if val_clean and val_clean.lower() not in seen:
                 aliases.append(val_clean)
+                seen.add(val_clean.lower())
 
     return aliases
 

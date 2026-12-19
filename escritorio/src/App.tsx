@@ -51,12 +51,19 @@ import {
   nativeDesktop,
 } from "./api";
 import FactoryView from "./FactoryView";
+import { CharacterAppearances, CharacterDirectory, characterFolder } from "./Characters";
+import EditorialReview from "./EditorialReview";
+import { WorkOutline } from "./WorkOutline";
 import {
   accountStoragePrefix,
   countWords,
+  discardStoredDraft,
   draftKey,
   flattenNodes,
   insertText,
+  manuscriptSlot,
+  readDraft,
+  type StoredDraft,
 } from "./editor";
 import type {
   Chat,
@@ -74,6 +81,7 @@ const number = (n: number) => n.toLocaleString("es-ES");
 const viewNames: Record<View, string> = {
   studio: "Estudio",
   works: "Mis obras",
+  outline: "Obra",
   lore: "Universo",
   characters: "Personajes",
   factory: "Factoría editorial",
@@ -224,7 +232,12 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
     path: string;
     title: string;
   } | null>(null);
-  const storage = account ? sessionStorage : localStorage;
+  const legacyStorage = account ? sessionStorage : localStorage;
+  const storage = localStorage;
+  const [draftOwner] = useState(() =>
+    crypto.getRandomValues(new Uint32Array(4)).join("-"),
+  );
+  const recoveredDraft = useRef<StoredDraft | undefined>(undefined);
   const storageScope = account
     ? accountStoragePrefix(account.id)
     : "morgenstern:";
@@ -236,6 +249,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [view, setView] = useState<View>("works");
+  const [outlinePath, setOutlinePath] = useState<string[]>([]);
   const [document, setDocument] = useState<Document | null>(null);
   const [content, setContent] = useState("");
   const [conflictDraft, setConflictDraft] = useState<{
@@ -275,6 +289,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
   );
   const editor = useRef<HTMLTextAreaElement>(null);
   const chatEnd = useRef<HTMLDivElement>(null);
+  const historyRequest = useRef(0);
   const operation = useRef(false);
   const dirty = !!document && content !== document.content;
   const wordCount = countWords(content);
@@ -288,6 +303,12 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
             ),
         )
       : undefined;
+
+  const historical = !!(
+    document?.versions[0] &&
+    document.versions[0] !== document.path &&
+    /(?:^|\/)(?:borrador|texto(?:_v\d+)?)\.md$/u.test(document.path)
+  );
 
   useEffect(() => {
     engine<Workspace>("workspace")
@@ -307,6 +328,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
         saved &&
         typeof saved.project === "string" &&
         typeof saved.path === "string" &&
+        manuscriptSlot(saved.path) !== saved.path &&
         typeof saved.title === "string"
       )
         setResume(saved);
@@ -333,19 +355,18 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
   }, [dirty]);
   useEffect(() => {
     if (!workspace || !project || !document) return;
-    const key = draftKey(
-      workspace.root,
-      project.slug,
-      document.path,
-      account?.id,
-    );
+    const key = ownDraftKey(workspace.root, project.slug, document.path);
     try {
-      if (dirty)
+      if (dirty && !(
+        recoveredDraft.current?.content === content &&
+        recoveredDraft.current?.revision === document.revision &&
+        recoveredDraft.current.storage.getItem(recoveredDraft.current.key) === recoveredDraft.current.raw
+      ))
         storage.setItem(
           key,
-          JSON.stringify({ content, revision: document.revision }),
+          JSON.stringify({ content, revision: document.revision, updated: Date.now() }),
         );
-      else if (conflictDraft?.path !== document.path) storage.removeItem(key);
+      else if (!dirty && conflictDraft?.path !== document.path) storage.removeItem(key);
     } catch {
       setError(
         "No se pudo respaldar el borrador local. Guarda una versión para conservarlo.",
@@ -408,6 +429,30 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
       )
     );
   }
+  function ownDraftKey(root: string, slug: string, path: string) {
+    return `${draftKey(root, slug, manuscriptSlot(path), account?.id)}:${draftOwner}`;
+  }
+
+  function findDocumentDraft(root: string, slug: string, doc: Document) {
+    const slot = manuscriptSlot(doc.path);
+    const prefix = `${draftKey(root, slug, slot, account?.id)}:`;
+    const legacyPaths = slot === doc.path ? [doc.path] : [
+      doc.path, ...doc.versions, `${slot}borrador.md`, `${slot}texto.md`,
+    ];
+    return readDraft(storage, legacyStorage, prefix,
+      legacyPaths.map((old) => draftKey(root, slug, old, account?.id)),
+      ownDraftKey(root, slug, doc.path));
+  }
+
+  function clearDraft(root: string, slug: string, path: string) {
+    try {
+      storage.removeItem(ownDraftKey(root, slug, path));
+      discardStoredDraft(recoveredDraft.current);
+      recoveredDraft.current = undefined;
+    } catch {
+      setNotice("El navegador no pudo eliminar la copia local del borrador.");
+    }
+  }
   async function refreshWorks() {
     const data = await engine<Workspace>("workspace");
     setWorkspace(data);
@@ -423,7 +468,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
   }
 
   function rememberPosition(selected: Project, doc: Document) {
-    if (!workspace) return;
+    if (!workspace || manuscriptSlot(doc.path) === doc.path) return;
     const position = {
       project: selected.slug,
       path: doc.path,
@@ -440,7 +485,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
     }
   }
 
-  async function openWork(work: Work) {
+  async function openWork(work: Work, destination?: "outline" | "studio") {
     if (operation.current || !canLeave()) return;
     await run("Abriendo obra", async () => {
       const next = await engine<Project>("project", { project: work.slug });
@@ -449,14 +494,19 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
       setContent("");
       setConflictDraft(null);
       setChat({ messages: [] });
+      ++historyRequest.current;
       setMessage("");
-      navigate("studio");
-      const last =
-        resume?.project === next.slug &&
-        next.documents.some((d) => d.path === resume.path)
-          ? resume.path
-          : null;
-      const first = flattenNodes(next.nodes).find(
+      setOutlinePath([]);
+      const nextView = destination ?? (smallScreen() ? "outline" : "studio");
+      navigate(nextView);
+      if (nextView === "outline") return;
+      const nodes = flattenNodes(next.nodes);
+      const last = resume?.project === next.slug
+        ? nodes.find((node) => node.document &&
+            manuscriptSlot(node.document) === manuscriptSlot(resume.path))?.document
+          ?? next.documents.find((item) => item.path === resume.path)?.path
+        : null;
+      const first = nodes.find(
         (node) => node.leaf && node.document,
       );
       const path = last ?? first?.document;
@@ -468,9 +518,25 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
     });
   }
 
-  async function loadDocument(path: string) {
+  async function loadDocument(path: string, next?: View) {
     if (!project || operation.current || !canLeave()) return;
-    await run("Abriendo documento", () => readDocument(project, path));
+    await run("Abriendo documento", async () => {
+      await readDocument(project, path);
+      if (next) {
+        navigate(next);
+        if (smallScreen()) setShowTree(false);
+      }
+    });
+  }
+
+  function openOutline() {
+    setOutlinePath(leaf?.slugs.slice(0, -1) ?? []);
+    navigate("outline");
+  }
+
+  function openOutlineChapter(path: string) {
+    if (document?.path === path) navigate("studio");
+    else void loadDocument(path, "studio");
   }
 
   async function readDocument(selected: Project, path: string) {
@@ -479,29 +545,27 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
       path,
     });
     let draft = doc.content;
+    let hasConflict = false;
     setConflictDraft(null);
-    if (workspace) {
-      const raw = storage.getItem(
-        draftKey(workspace.root, selected.slug, path, account?.id),
-      );
-      if (raw) {
-        try {
-          const saved = JSON.parse(raw);
-          if (
-            saved.revision === doc.revision &&
-            typeof saved.content === "string"
-          ) {
+    recoveredDraft.current = undefined;
+    if (workspace && (!doc.versions[0] || doc.versions[0] === doc.path || manuscriptSlot(doc.path) === doc.path)) {
+      try {
+        const saved = findDocumentDraft(workspace.root, selected.slug, doc);
+        if (saved && saved.content !== doc.content) {
+          recoveredDraft.current = saved;
+          if (saved.revision === doc.revision) {
             draft = saved.content;
             setNotice("Borrador local recuperado.");
-          } else if (typeof saved.content === "string") {
-            setConflictDraft({ path, content: saved.content });
+          } else {
+            hasConflict = true;
+            setConflictDraft({ path: doc.path, content: saved.content });
             setNotice(
               "Hay un borrador local de una revisión anterior. Puedes recuperarlo para compararlo con el archivo actual.",
             );
           }
-        } catch {
-          setNotice("El borrador local no se pudo leer.");
         }
+      } catch {
+        setNotice("El navegador no pudo consultar los borradores locales.");
       }
     }
     const node = flattenNodes(selected.nodes).find(
@@ -511,36 +575,79 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
           n.document?.slice(0, n.document.lastIndexOf("/") + 1) || "!",
         ),
     );
-    const history = chatEnabled
-      ? await engine<Chat>("history", {
-          project: selected.slug,
-          slugs: node?.slugs ?? [],
-        })
-      : { messages: [] };
+    const historyVersion = ++historyRequest.current;
     setDocument(doc);
     setContent(draft);
-    setChat(history);
+    setChat({ messages: [] });
     setMessage("");
     setShowVersions(false);
     rememberPosition(selected, doc);
     if (smallScreen()) setShowTree(false);
+    if (chatEnabled) {
+      void engine<Chat>("history", { project: selected.slug, slugs: node?.slugs ?? [] })
+        .then((history) => {
+          if (historyRequest.current === historyVersion) setChat(history);
+        })
+        .catch(() => {
+          if (historyRequest.current === historyVersion) {
+            setNotice("No se pudo abrir el historial del asistente.");
+          }
+        });
+    }
+    return { draft, hasConflict };
+  }
+
+  async function annotateCharacter(path: string, note: string) {
+    if (!project || operation.current || (document?.path !== path && !canLeave())) return;
+    await run("Preparando nota de evolución", async () => {
+      const target = document?.path === path
+        ? { draft: content, hasConflict: conflictDraft?.path === path }
+        : await readDocument(project, path);
+      if (target.hasConflict) {
+        setNotice("Revisa el borrador de Evolución antes de añadir la nota.");
+        return;
+      }
+      if (target.draft.includes(note)) {
+        setNotice("Esta referencia ya está en Evolución.");
+        return;
+      }
+      const separator = /\n\n$/.test(target.draft) ? "" : target.draft.endsWith("\n") ? "\n" : "\n\n";
+      setContent(`${target.draft}${separator}${note}\n`);
+      setPreview(false);
+      setNotice("Nota preparada en Evolución. Puedes editarla antes de guardar.");
+    });
   }
 
   function signOut() {
     if (!onSignOut || busy) return;
     const hasPendingDrafts =
       account &&
-      Object.keys(sessionStorage).some((key) =>
+      [storage, legacyStorage].some((store) => Object.keys(store).some((key) =>
         key.startsWith(storageScope + "draft:"),
-      );
+      ));
     if (
       (dirty || hasPendingDrafts) &&
       !window.confirm(
-        "Hay borradores sin guardar en esta pestaña. ¿Cerrar sesión y descartarlos?",
+        "Hay borradores sin guardar en este navegador. ¿Cerrar sesión y descartarlos?",
       )
     )
       return;
     onSignOut();
+  }
+
+  async function restoreHistorical() {
+    if (!historical || !document || !workspace || !project) return;
+    await run("Comparando versiones", async () => {
+      const latest = await engine<Document>("read", {
+        project: project.slug, path: document.versions[0],
+      });
+      const draft = findDocumentDraft(workspace.root, project.slug, latest);
+      if (draft && draft.content !== latest.content) {
+        setNotice("Abre la última versión y resuelve el borrador pendiente antes de restaurar.");
+        return;
+      }
+      setConflict({ latest, draft: document.content });
+    });
   }
 
   async function openNode(node: WorkNode) {
@@ -556,7 +663,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
     if (node.document) await loadDocument(node.document);
   }
   async function save() {
-    if (!project || !document || !dirty || operation.current) return;
+    if (!project || !document || !dirty || historical || operation.current) return;
     const source = document;
     const selected = project;
     await run("Guardando versión", async () => {
@@ -590,10 +697,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
         setConflict({ latest, draft: content });
         return;
       }
-      if (workspace)
-        storage.removeItem(
-          draftKey(workspace.root, selected.slug, source.path, account?.id),
-        );
+      if (workspace) clearDraft(workspace.root, selected.slug, source.path);
       setDocument(saved);
       setContent(saved.content);
       rememberPosition(selected, saved);
@@ -618,7 +722,8 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
         setDocument(null);
         setContent("");
         setChat({ messages: [] });
-        navigate("studio");
+        setOutlinePath([]);
+        navigate(smallScreen() ? "outline" : "studio");
         setConflictDraft(null);
         setShowVersions(false);
         setMessage("");
@@ -635,9 +740,12 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
           const leaf = flattenNodes(updated.nodes).find((n) =>
             n.document?.startsWith(created.path + "/"),
           );
-          if (leaf?.document && !dirty)
+          if (leaf?.document && !dirty && view !== "outline")
             await readDocument(updated, leaf.document);
           else if (smallScreen()) setShowTree(false);
+        } else if (!dirty) {
+          await readDocument(updated, `${created.path}/ficha.md`);
+          setView("characters");
         }
         await refreshWorks();
       }
@@ -662,6 +770,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
     if (!chatEnabled || !project || (!prompt && !message.trim())) return;
     const text = prompt ?? message;
     const sent = await run("El asistente está escribiendo", async () => {
+      ++historyRequest.current;
       const response = await engine<Chat>("chat", {
         project: project.slug,
         slugs: leaf?.slugs ?? [],
@@ -674,7 +783,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
     if (sent) setMessage("");
   }
   function applySuggestion(text: string) {
-    if (!document || busy) return;
+    if (!document || busy || historical) return;
     const area = editor.current;
     setContent(
       insertText(
@@ -723,6 +832,12 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
         .includes(libraryFilter.trim().toLocaleLowerCase("es")),
     ) ?? [];
   const nodes = project ? flattenNodes(project.nodes) : [];
+  const resumeChapter = project?.slug === resume?.project && resume?.path
+    ? nodes.find(
+        (node) => node.leaf && node.document &&
+          manuscriptSlot(node.document) === manuscriptSlot(resume.path),
+      )
+    : undefined;
   const unfinished = nodes.find((node) => !node.leaf && !node.children.length);
   const firstSection =
     project?.levels[unfinished?.slugs.length ?? 0]?.label.toLocaleLowerCase(
@@ -731,12 +846,13 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
   const recentlyOpened = workspace?.projects.find(
     (work) => work.slug === resume?.project,
   );
-  const currentGroup =
-    view === "characters"
-      ? "characters"
-      : view === "lore"
-        ? "lore"
-        : "manuscript";
+  const onCharacterDocument = project?.documents.some(
+    (entry) => entry.group === "characters" && entry.path === document?.path,
+  );
+  const openCharacter = view === "characters" ? characterFolder(document?.path) : undefined;
+  const evolutionDocument = openCharacter && project?.documents.find(
+    (entry) => entry.path === `personajes/${openCharacter}/evolucion.md`,
+  );
 
   return (
     <div className={`app ${focus ? "focus-mode" : ""}`}>
@@ -883,7 +999,18 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
             {project && view !== "works" && view !== "settings" && (
               <>
                 <ChevronRight size={14} />
-                <strong>{project.title}</strong>
+                {view === "outline" ? (
+                  <strong>{project.title}</strong>
+                ) : (
+                  <button
+                    className="breadcrumb-work"
+                    onClick={openOutline}
+                    title="Abrir estructura de la obra"
+                    aria-label={`Abrir estructura de ${project.title}`}
+                  >
+                    <strong>{project.title}</strong>
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -903,14 +1030,20 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
             >
               {theme === "light" ? <Moon size={17} /> : <Sun size={17} />}
             </IconButton>
-            {project && (
+            {project && view !== "works" && view !== "settings" && (
               <button
-                className="button small"
-                disabled={!!busy || !project}
+                className="button small export-book-action"
+                aria-label={account ? "Descargar EPUB" : "Exportar"}
+                disabled={!!busy}
                 onClick={() => void exportBook()}
               >
                 <Download size={15} />
-                {account ? "Descargar EPUB" : "Exportar"}
+                {account ? (
+                  <>
+                    <span className="full-epub-label">Descargar EPUB</span>
+                    <span className="mobile-epub-label" aria-hidden="true">EPUB</span>
+                  </>
+                ) : "Exportar"}
               </button>
             )}
           </div>
@@ -940,15 +1073,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
                   key={choice}
                   className={choice === "draft" ? "button primary" : "button"}
                   onClick={() => {
-                    if (document)
-                      storage.removeItem(
-                        draftKey(
-                          workspace.root,
-                          project.slug,
-                          document.path,
-                          account?.id,
-                        ),
-                      );
+                    if (document) clearDraft(workspace.root, project.slug, document.path);
                     setDocument(conflict.latest);
                     setContent(
                       choice === "draft"
@@ -1023,11 +1148,9 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
               <button
                 className="button small"
                 onClick={() => {
-                  setContent(conflictDraft.content);
+                  if (!document || document.path !== conflictDraft.path) return;
+                  setConflict({ latest: document, draft: conflictDraft.content });
                   setConflictDraft(null);
-                  setNotice(
-                    "Borrador recuperado. Revisa los cambios antes de guardar.",
-                  );
                 }}
               >
                 Recuperar borrador local
@@ -1121,7 +1244,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
                   <button
                     className="resume-work"
                     disabled={!!busy}
-                    onClick={() => void openWork(recentlyOpened)}
+                    onClick={() => void openWork(recentlyOpened, "studio")}
                   >
                     <span className="resume-mark">
                       <Bookmark size={22} strokeWidth={1.5} />
@@ -1192,6 +1315,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
                         <p>
                           {number(work.words)} palabras <span>·</span>{" "}
                           {work.leaves} unidades
+                          <span className="work-card-format"> · {work.schemaLabel}</span>
                         </p>
                         <div className="progress-track">
                           <span
@@ -1211,6 +1335,22 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
               </>
             )}
           </section>
+        )}
+
+        {project && view === "outline" && (
+          <WorkOutline
+            project={project}
+            scope={outlinePath}
+            resume={resumeChapter}
+            busy={!!busy}
+            reviewsEnabled={account ? chatEnabled : !!workspace?.openai?.configured}
+            onScope={setOutlinePath}
+            onLibrary={() => navigate("works")}
+            onChapter={openOutlineChapter}
+            onCharacters={() => navigate("characters")}
+            onLore={() => navigate("lore")}
+            onCreate={(slugs) => newItem("node", slugs)}
+          />
         )}
 
         {workspace && !account && view === "settings" && (
@@ -1406,7 +1546,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
 
         {workspace &&
           project &&
-          !["works", "settings", "factory"].includes(view) && (
+          !["works", "outline", "settings", "factory"].includes(view) && (
             <div
               className={`studio ${showChat && chatEnabled ? "" : "chat-hidden"} ${showTree ? "" : "tree-hidden"}`}
             >
@@ -1484,31 +1624,38 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
                     </div>
                   </>
                 )}
-                <div className="document-list">
-                  {project.documents
-                    .filter((d) =>
-                      view === "studio"
-                        ? !d.path.match(/texto_v|borrador\.md/) &&
-                          d.group === "manuscript"
-                        : d.group === currentGroup,
-                    )
-                    .map((d) => (
-                      <button
-                        key={d.path}
-                        className={document?.path === d.path ? "active" : ""}
-                        disabled={!!busy}
-                        onClick={() => void loadDocument(d.path)}
-                        title={d.path}
-                      >
-                        <FileText size={14} />
-                        <span>{d.title}</span>
-                      </button>
-                    ))}
-                </div>
-                {view === "characters" && !project.characters && (
-                  <p className="panel-empty">
-                    Este esquema no utiliza personajes.
-                  </p>
+                {view === "characters" ? (
+                  project.characters ? (
+                    <CharacterDirectory
+                      documents={project.documents}
+                      active={document?.path}
+                      disabled={!!busy}
+                      onOpen={(path) => void loadDocument(path)}
+                    />
+                  ) : (
+                    <p className="panel-empty">Este esquema no utiliza personajes.</p>
+                  )
+                ) : (
+                  <div className="document-list">
+                    {project.documents
+                      .filter((d) =>
+                        view === "studio"
+                          ? !d.path.match(/texto_v|borrador\.md/) && d.group === "manuscript"
+                          : d.group === "lore",
+                      )
+                      .map((d) => (
+                        <button
+                          key={d.path}
+                          className={document?.path === d.path ? "active" : ""}
+                          disabled={!!busy}
+                          onClick={() => void loadDocument(d.path)}
+                          title={d.path}
+                        >
+                          <FileText size={14} />
+                          <span>{d.title}</span>
+                        </button>
+                      ))}
+                  </div>
                 )}
                 <div className="project-progress">
                   <div>
@@ -1528,6 +1675,24 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
                 </div>
               </aside>
 
+              {view === "characters" && !onCharacterDocument ? (
+                <section className="editor-panel">
+                  <div className="editor-empty">
+                    <span className="paper-icon"><Users size={35} strokeWidth={1} /></span>
+                    <h2>Personajes</h2>
+                    {project.characters ? (
+                      <>
+                        <p>Abre una ficha para editarla y consultar sus apariciones.</p>
+                        <button className="button" onClick={() => setShowTree(true)}>
+                          <ListTree size={16} /> Abrir personajes
+                        </button>
+                      </>
+                    ) : (
+                      <p>Este esquema no utiliza personajes.</p>
+                    )}
+                  </div>
+                </section>
+              ) : (
               <section className="editor-panel">
                 <div className="editor-tabs">
                   <div className="document-tab">
@@ -1615,6 +1780,18 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
                     </button>
                   </div>
                 </div>
+                {openCharacter && (
+                  <CharacterAppearances
+                    key={`${project.slug}/${openCharacter}/${document?.revision}`}
+                    project={project.slug}
+                    character={openCharacter}
+                    disabled={!!busy}
+                    onOpen={(path) => void loadDocument(path, "studio")}
+                    onAnnotate={evolutionDocument
+                      ? (note) => void annotateCharacter(evolutionDocument.path, note)
+                      : undefined}
+                  />
+                )}
                 {showVersions && document && (
                   <div className="versions">
                     <strong>Versiones conservadas</strong>
@@ -1635,6 +1812,22 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
                       ))
                     )}
                   </div>
+                )}
+                {historical && document && (
+                  <div className="versions">
+                    <strong>Versión anterior</strong>
+                    <button disabled={!!busy} onClick={() => void loadDocument(document.versions[0])}>
+                      Abrir última versión
+                    </button>
+                    <button disabled={!!busy} onClick={() => void restoreHistorical()}>
+                      Recuperar como borrador
+                    </button>
+                  </div>
+                )}
+                {document && leaf && !historical && document.versions[0] === document.path &&
+                 (account ? chatEnabled : workspace?.openai?.configured) && (
+                  <EditorialReview project={project.slug} path={document.path} revision={document.revision}
+                    slugs={leaf.slugs} dirty={dirty} busy={!!busy} />
                 )}
                 {document ? (
                   <div className="writing-surface">
@@ -1657,6 +1850,7 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
                         value={content}
                         onChange={(e) => setContent(e.target.value)}
                         spellCheck
+                        readOnly={historical}
                         placeholder="Empieza a escribir…"
                         disabled={!!busy}
                       />
@@ -1714,12 +1908,13 @@ function Studio({ account, onSignOut, chatEnabled = true }: StudioProps) {
                       : document
                         ? "Guardado"
                         : "Sin documento"}
-                    {dirty && account ? " en esta pestaña" : ""}
+                    {dirty && account ? " en este navegador" : ""}
                   </span>
                 </footer>
               </section>
+              )}
 
-              {chatEnabled && (
+              {chatEnabled && (view !== "characters" || onCharacterDocument) && (
                 <aside className="chat-panel" aria-label="Asistente editorial">
                   <div className="chat-heading">
                     <div>

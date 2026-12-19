@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
 import pytest
 
+from herramientas import bricks
 from herramientas import compilador as comp_mod
 from herramientas.compilador import CSS_DEFAULT, CompiladorEPUB
 
@@ -40,6 +44,38 @@ def test_listar_capitulos_filtra_arco_capitulo(tmp_path, monkeypatch):
     comp = CompiladorEPUB("test", "T", "A", arco="a", capitulo="c1")
     capitulos = comp._listar_capitulos()
     assert len(capitulos) == 1
+
+
+def test_epub_de_saga_conserva_tomos_y_arcos_homonimos(tmp_path):
+    bricks.init_proyecto("saga", esquema="saga")
+    titulos = []
+    for numero_tomo, tomo in enumerate(("Tomo Uno", "Tomo Dos"), start=1):
+        nivel_tomo = bricks.crear_nivel("saga", titulo=tomo)
+        for numero_arco, arco in enumerate(("Apertura", "Cierre"), start=1):
+            nivel_arco = bricks.crear_nivel("saga", nivel_tomo.name, titulo=arco)
+            capitulo = bricks.crear_nivel("saga", nivel_tomo.name, nivel_arco.name, titulo="Carta")
+            titulo = f"Tomo {numero_tomo}, arco {numero_arco}"
+            titulos.append(titulo)
+            (capitulo / "texto_v001.md").write_text(f"# {titulo}", encoding="utf-8")
+
+    salida = CompiladorEPUB("saga", "Saga", "Autora").compilar(tmp_path / "saga.epub")
+    xhtml = {"x": "http://www.w3.org/1999/xhtml"}
+    opf = {"p": "http://www.idpf.org/2007/opf"}
+    with ZipFile(salida) as archivo:
+        paquete = ElementTree.fromstring(archivo.read("EPUB/content.opf"))
+        spine = paquete.findall("p:spine/p:itemref", opf)
+        assert [item.get("idref") for item in spine] == ["nav", "cap1", "cap2", "cap3", "cap4"]
+        for numero, titulo in enumerate(titulos, start=1):
+            assert titulo in archivo.read(f"EPUB/capitulo_{numero}.xhtml").decode()
+        indice = ElementTree.fromstring(archivo.read("EPUB/nav.xhtml"))
+
+    tomos = indice.findall("x:body/x:nav/x:ol/x:li", xhtml)
+    assert [tomo.findtext("x:a", namespaces=xhtml) for tomo in tomos] == ["Tomo Uno", "Tomo Dos"]
+    for tomo in tomos:
+        arcos = tomo.findall("x:ol/x:li", xhtml)
+        assert [arco.findtext("x:a", namespaces=xhtml) for arco in arcos] == ["Apertura", "Cierre"]
+    hojas = indice.findall("x:body/x:nav/x:ol/x:li/x:ol/x:li/x:ol/x:li/x:a", xhtml)
+    assert [hoja.text for hoja in hojas] == titulos
 
 
 def test_hash_capitulos(tmp_path, monkeypatch):

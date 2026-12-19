@@ -68,6 +68,7 @@ export interface Diagnosis {
 export type View =
   | "studio"
   | "works"
+  | "outline"
   | "lore"
   | "characters"
   | "factory"

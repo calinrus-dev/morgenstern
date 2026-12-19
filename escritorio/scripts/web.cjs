@@ -10,7 +10,7 @@ const { engineCommand, requestEngine } = require('./engine.cjs');
 const SOURCE = path.resolve(__dirname, '../..');
 const DIST = path.resolve(__dirname, '../dist');
 const EDITOR_ACTIONS = new Set(['workspace', 'project', 'read', 'save', 'history', 'create_project',
-  'create_node', 'create_character']);
+  'create_node', 'create_character', 'character_appearances', 'review_overview']);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json',
@@ -46,7 +46,7 @@ function engineEnv(root) {
   const env = {
     MORGENSTERN_ROOT: root, HOME: root, USERPROFILE: root,
     PYTHON_DOTENV_DISABLED: '1', PYTHONNOUSERSITE: '1',
-    LLM_PROVIDER: 'mock', LLM_DAILY_BUDGET_LIMIT: '0', EMBEDDING_PROVIDER: 'mock',
+    LLM_PROVIDER: 'mock', EMBEDDING_PROVIDER: 'mock',
     GIT_TERMINAL_PROMPT: '0',
   };
   for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH']) {
@@ -137,7 +137,8 @@ function createWebServer({ dataDir, origin, invitation, dist = DIST, python, cha
 
   async function editor(id, body, download) {
     const isChat = body.action === 'chat';
-    if (!download && !(isChat && chatEnabled) && !EDITOR_ACTIONS.has(body.action)) {
+    const isReview = body.action === 'review' || body.action === 'review_status';
+    if (!download && !((isChat || isReview) && chatEnabled) && !EDITOR_ACTIONS.has(body.action)) {
       throw new WebError(403, 'Esta función está disponible en escritorio.');
     }
     if (isChat && (typeof body.message !== 'string' || !body.message.trim() ||
@@ -158,17 +159,43 @@ function createWebServer({ dataDir, origin, invitation, dist = DIST, python, cha
       // El propio motor bloquea creación, edición y comprobación de revisión entre procesos.
       const env = engineEnv(root);
       let request = body;
+      if (isReview) {
+        request = { action: body.action, project: body.project, slugs: body.slugs,
+          path: body.path, revision: body.revision, profile: body.profile };
+        const status = await runEngine({ ...request, action: 'review_status' }, {
+          command, cwd: SOURCE, env, timeoutMs: 45_000,
+        });
+        if (body.action === 'review_status' || status.data?.review || status.data?.available === false) {
+          if (status.ok) return status;
+        }
+        if (!status.ok) throw new WebError(409, 'Abre la última versión guardada para evaluar.');
+      }
       if (isChat) {
         request = { action: 'chat', project: body.project, slugs: body.slugs ?? [],
           message: body.message, context: body.context ?? '' };
+      }
+      if (isChat || isReview) {
         accounts.reserveChat(id, chat);
         Object.assign(env, { MORGENSTERN_WEB_CHAT: '1', OPENAI_API_KEY: chat.key, LLM_PROVIDER: 'openai',
           LLM_MODEL: 'gpt-6.1-terra', OPENAI_BASE_URL: 'https://api.openai.com/v1' });
       }
-      const response = await runEngine(request, { command, cwd: SOURCE, env, timeoutMs: isChat ? 120_000 : 45_000 });
+      const response = await runEngine(request, { command, cwd: SOURCE, env, timeoutMs: isChat || isReview ? 120_000 : 45_000 });
       if (!response.ok) {
         if (download) throw new WebError(422, 'No se pudo exportar esta obra. Comprueba que tenga un capítulo guardado.');
-        if (isChat) throw new WebError(502, 'El asistente no pudo responder. Comprueba el estado del servicio.');
+        if (isChat || isReview) {
+          const messages = {
+            OPENAI_KEY: 'OpenAI rechazó la clave configurada en el servidor.',
+            OPENAI_ACCESS: 'La clave del servidor no tiene acceso a esta operación.',
+            OPENAI_MODEL: 'El modelo no está disponible para este proyecto de OpenAI.',
+            OPENAI_CREDITS: 'Se han agotado los créditos de la organización de OpenAI.',
+            OPENAI_QUOTA: 'OpenAI ha rechazado la petición por cuota o facturación.',
+            OPENAI_RATE: 'OpenAI ha limitado temporalmente las peticiones.',
+          };
+          const known = Object.hasOwn(messages, response.code);
+          throw new WebError(502, known ? messages[response.code] :
+            'El asistente no pudo completar la lectura. Comprueba el estado del servicio.',
+          known ? response.code : undefined);
+        }
         // El motor puede adjuntar rutas de diagnóstico locales a un error.
         const message = String(response.error || '').replaceAll(root, 'tu biblioteca');
         if (message.includes(SOURCE) || message.includes(storage)) throw new WebError(400, 'No se pudo completar la operación.');

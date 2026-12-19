@@ -28,6 +28,7 @@ class OpenAIClient(_OpenAICompatibleClient):
         max_retries: int | None = None,
         *,
         web_editorial: bool = False,
+        review_schema: dict[str, Any] | None = None,
     ):
         from openai import APIConnectionError, APIError, RateLimitError
 
@@ -39,17 +40,23 @@ class OpenAIClient(_OpenAICompatibleClient):
         modelo = model or os.getenv("LLM_MODEL") or "gpt-4o"
         super().__init__(
             api_key=api_key,
-            base_url=OPENAI_ENDPOINT if web_editorial else endpoint,
-            model=EDITORIAL_MODEL if web_editorial else modelo,
+            base_url=OPENAI_ENDPOINT if web_editorial or review_schema else endpoint,
+            model=EDITORIAL_MODEL if web_editorial or review_schema else modelo,
             temperature=temperature
             if web_editorial
             else float(os.getenv("LLM_TEMPERATURE", temperature)),
-            max_tokens=1024 if web_editorial else int(os.getenv("LLM_MAX_TOKENS", max_tokens)),
-            timeout=60.0 if web_editorial else float(os.getenv("LLM_TIMEOUT_SECONDS", timeout)),
+            max_tokens=1800
+            if review_schema
+            else (1024 if web_editorial else int(os.getenv("LLM_MAX_TOKENS", max_tokens))),
+            timeout=60.0
+            if web_editorial or review_schema
+            else float(os.getenv("LLM_TIMEOUT_SECONDS", timeout)),
             max_retries=(
-                1 if web_editorial else max_retries or int(os.getenv("LLM_MAX_RETRIES", "3"))
+                1
+                if web_editorial or review_schema
+                else max_retries or int(os.getenv("LLM_MAX_RETRIES", "3"))
             ),
-            sdk_retries=0 if web_editorial else None,
+            sdk_retries=0 if web_editorial or review_schema else None,
             rate_limit_error_cls=RateLimitError,
             api_error_cls=APIError,
             api_connection_error_cls=APIConnectionError,
@@ -57,6 +64,7 @@ class OpenAIClient(_OpenAICompatibleClient):
         )
         self._official = (self.base_url or "").rstrip("/") == OPENAI_ENDPOINT
         self._responses = self._official and self.model.startswith("gpt-6")
+        self._review_schema = review_schema
 
     def _generation_options(self) -> dict[str, Any]:
         if not self._official:
@@ -76,6 +84,27 @@ class OpenAIClient(_OpenAICompatibleClient):
     async def _do_generate(self, system_prompt: str, user_prompt: str) -> RespuestaLLM:
         if not self._responses:
             return await super()._do_generate(system_prompt, user_prompt)
+        if self._review_schema:
+            structured = await self._client.responses.create(
+                model=self.model,
+                instructions=system_prompt,
+                input=user_prompt,
+                max_output_tokens=self.max_tokens,
+                reasoning={"effort": "low"},
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": "chapter_review",
+                        "schema": self._review_schema,
+                        "strict": True,
+                    }
+                },
+                store=False,
+            )
+            result = self._from_response(structured)
+            if structured.status != "completed":
+                result.texto = ""
+            return result
         response = await self._client.responses.create(
             model=self.model,
             instructions=system_prompt,

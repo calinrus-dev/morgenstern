@@ -2,7 +2,7 @@ const { spawn } = require('node:child_process');
 const { existsSync } = require('node:fs');
 const { join } = require('node:path');
 
-const ACTIONS = new Set(['workspace', 'project', 'read', 'save', 'create_project', 'create_node', 'create_character', 'history', 'chat', 'settings', 'doctor', 'export', 'factory_status', 'factory_propose', 'factory_approve_task', 'factory_reject_task', 'factory_run', 'factory_preview', 'factory_accept', 'factory_decline', 'factory_audit']);
+const ACTIONS = new Set(['workspace', 'project', 'read', 'save', 'create_project', 'create_node', 'create_character', 'character_appearances', 'history', 'chat', 'review_status', 'review', 'review_overview', 'settings', 'doctor', 'export', 'factory_status', 'factory_propose', 'factory_approve_task', 'factory_reject_task', 'factory_run', 'factory_preview', 'factory_accept', 'factory_decline', 'factory_audit']);
 
 function validateRequest(request) {
   if (!request || typeof request !== 'object' || Array.isArray(request) || !ACTIONS.has(request.action)) {

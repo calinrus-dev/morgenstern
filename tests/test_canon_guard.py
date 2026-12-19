@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from herramientas import bricks
 from herramientas.doctor import check_canon
 from herramientas.services import CanonGuard, CanonIndex, preauditar_capitulo
 
@@ -74,6 +75,43 @@ def test_canon_index_parsea_fuentes(proyecto_canon: Path) -> None:
     assert indice.anios_por_evento["la caída de axtur"] == "1234"
 
     assert any(r["prohibida"] for r in indice.reglas)
+
+
+def test_ficha_bricks_reconoce_nombre_completo_y_alias(tmp_path: Path) -> None:
+    bricks.init_proyecto("ficcion")
+    carpeta = bricks.crear_personaje("ficcion", "Ana Prueba", aliases="Sol, Luz-Gélida")
+    ficha = carpeta / "ficha.md"
+    ficha.write_text(
+        ficha.read_text(encoding="utf-8") + "\n- **Estado:** Fallecida\n",
+        encoding="utf-8",
+    )
+    indice = CanonIndex("ficcion", root_dir=tmp_path)
+    personaje = indice.personajes["ana prueba"]
+    assert personaje["aliases"] == ["sol", "luzgélida"]
+    assert personaje["estado"] == "muerto"
+
+    guard = CanonGuard(indice)
+    for texto in ("Ana Prueba corre.", "Sol corre.", "Luz-Gélida corre."):
+        fallo, = guard.auditar(texto).fallos
+        assert fallo.tipo == "personaje"
+        assert fallo.fuente.endswith("/ficha.md")
+    assert guard.auditar("El soldado corre.").ok
+
+
+def test_ficha_legacy_infiere_muerte_solo_para_su_titular(proyecto_canon: Path) -> None:
+    ficha = proyecto_canon / "proyectos/fantasia/personajes/001_kael/ficha.md"
+    ficha.write_text(
+        "- Nombre - Kael Vorth\n- Alias: Peregrino\nBeto murió en la guerra.\n",
+        encoding="utf-8",
+    )
+    indice = CanonIndex("fantasia", root_dir=proyecto_canon)
+    assert "estado" not in indice.personajes["kael vorth"]
+
+    with ficha.open("a", encoding="utf-8") as archivo:
+        archivo.write("Peregrino murió defendiendo la torre.\n")
+    indice = CanonIndex("fantasia", root_dir=proyecto_canon)
+    assert indice.personajes["kael vorth"]["estado"] == "muerto"
+    assert not CanonGuard(indice).auditar("Kael corre.").ok
 
 
 def test_canon_guard_detecta_contradicciones(

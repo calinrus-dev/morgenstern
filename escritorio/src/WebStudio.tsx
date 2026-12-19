@@ -65,8 +65,14 @@ export default function WebStudio() {
       const next = await accountRequest("logout", {});
       if (session?.user) {
         const prefix = accountStoragePrefix(session.user.id);
-        for (const key of Object.keys(sessionStorage)) {
-          if (key.startsWith(prefix)) sessionStorage.removeItem(key);
+        for (const storage of [sessionStorage, localStorage]) {
+          try {
+            for (const key of Object.keys(storage)) {
+              if (key.startsWith(prefix)) storage.removeItem(key);
+            }
+          } catch {
+            // El cierre en el servidor ya se completó.
+          }
         }
       }
       access(next);
